@@ -85,6 +85,7 @@
   const moneyDate = (date) => date ? new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '—';
   const fullName = (userId) => state.users.find((user) => user.id === userId)?.name || 'Unknown user';
   const equipmentById = (id) => state.equipment.find((item) => item.id === id);
+  const officeById = (id) => state.offices.find((office) => office.id === id);
   const currentUser = () => state.users.find((user) => user.id === state.session) || null;
   const roleLabel = (role) => ({ admin: 'Administrator', staff: 'Authorized personnel', borrower: 'Student / faculty borrower' })[role] || role;
   const isStaff = (user) => user && ['admin', 'staff'].includes(user.role);
@@ -92,17 +93,31 @@
   function createInitialState() {
     const categories = defaultCategories.map((name) => ({ id: uid('cat'), name }));
     return {
+      offices: [
+        { id: 'comlab', name: 'ComLab', description: 'Computer laboratory', inChargeId: null },
+        { id: 'internetlab', name: 'Internet Lab', description: 'Internet laboratory', inChargeId: null },
+        { id: 'roboticslab', name: 'Robotics Lab', description: 'Robotics laboratory', inChargeId: null },
+        { id: 'facultyoffice', name: 'Faculty Office', description: 'CICS faculty office', inChargeId: null },
+        { id: 'netlab', name: 'NetLab', description: 'Networking laboratory', inChargeId: null }
+      ],
       users: [],
       equipment: sampleEquipment.map(([code, name, category, description, quantity, condition, icon]) => ({
         id: uid('eq'), code, name, category, description, quantity, available: condition === 'Good' ? quantity : 0, borrowed: 0,
         condition, image: seedEquipmentImages[code]?.path || '', imageSource: seedEquipmentImages[code]?.source || '',
-        imageCredit: seedEquipmentImages[code]?.credit || '', icon
+        imageCredit: seedEquipmentImages[code]?.credit || '', icon,
+        officeId: category === 'Networking Equipment' ? 'netlab'
+          : category === 'Presentation Equipment' ? 'facultyoffice'
+            : category === 'Peripheral Devices' ? 'comlab'
+              : 'comlab',
+        accessibility: 'Student'
       })),
       categories,
       requests: [],
       transactions: [],
       notifications: [],
       activities: [],
+      printerAppointments: [],
+      damageReports: [],
       session: null,
       nextRequest: 1
     };
@@ -118,6 +133,7 @@
         ...fresh,
         ...parsed,
         users: Array.isArray(parsed.users) ? parsed.users : [],
+        offices: Array.isArray(parsed.offices) ? parsed.offices : fresh.offices,
         equipment: Array.isArray(parsed.equipment) ? parsed.equipment.map((item) => {
           const seededImage = seedEquipmentImages[item.code];
           const legacySeedPath = `assets/images/${String(item.code).toLowerCase()}.jpg`;
@@ -129,6 +145,11 @@
           const isSeededImage = image === seededImage?.path;
           return {
             ...item,
+            officeId: fresh.offices.some((office) => office.id === item.officeId) ? item.officeId
+              : item.category === 'Networking Equipment' ? 'netlab'
+                : item.category === 'Presentation Equipment' ? 'facultyoffice'
+                  : 'comlab',
+            accessibility: item.accessibility || 'Student',
             image,
             imageSource: item.imageSource || (isSeededImage ? seededImage?.source : '') || '',
             imageCredit: item.imageCredit || (isSeededImage ? seededImage?.credit : '') || '',
@@ -139,7 +160,9 @@
         requests: Array.isArray(parsed.requests) ? parsed.requests : [],
         transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
         notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
-        activities: Array.isArray(parsed.activities) ? parsed.activities : []
+        activities: Array.isArray(parsed.activities) ? parsed.activities : [],
+        printerAppointments: Array.isArray(parsed.printerAppointments) ? parsed.printerAppointments : [],
+        damageReports: Array.isArray(parsed.damageReports) ? parsed.damageReports : []
       };
     } catch (error) {
       console.error('Unable to load CICS equipment data from LocalStorage.', error);
@@ -321,6 +344,13 @@
     const assigned = request.assignedTo ? fullName(request.assignedTo) : 'Unassigned';
     const mayReview = isStaff(user) && request.status === 'Pending' && (user.role === 'admin' || !request.assignedTo || request.assignedTo === user.id);
     const mayRelease = isStaff(user) && request.status === 'Approved' && !transaction && (user.role === 'admin' || request.assignedTo === user.id);
+    const borrowerActions = user.role === 'borrower' && request.borrowerId === user.id
+      ? `<div class="request-actions">
+          ${request.status === 'Pending' ? '<form data-action="request-cancel" class="inline-action"><input type="hidden" name="request_id" value="' + encode(request.id) + '"><button class="button small danger-outline">Cancel request</button></form>' : ''}
+          ${['Pending', 'Approved'].includes(request.status) ? `<form data-action="request-reschedule" class="inline-action"><input type="hidden" name="request_id" value="${encode(request.id)}"><input type="date" name="borrowDate" value="${encode(request.borrowDate)}" min="${nowDate()}" aria-label="New borrowing date"><input type="date" name="returnDate" value="${encode(request.returnDate)}" min="${nowDate()}" max="${maxBorrowDate()}" aria-label="New return date"><button class="button small secondary">Reschedule</button></form>` : ''}
+          ${transaction?.status === 'Borrowed' ? `<form data-action="request-extension" class="inline-action"><input type="hidden" name="request_id" value="${encode(request.id)}"><input type="date" name="returnDate" value="${encode(transaction.returnDate)}" min="${nowDate()}" aria-label="Requested return date"><button class="button small secondary">Request extension</button></form>` : ''}
+        </div>`
+      : '';
     return `<article class="request-card">
       <div>
         <div class="request-title"><div><span class="request-id">REQ-${String(request.number).padStart(4, '0')}</span><h3>${encode(fullName(request.borrowerId))}</h3></div>${badge(request.status)}</div>
@@ -331,11 +361,12 @@
         ${request.rejectionReason ? `<p class="reject-reason">Reason: ${encode(request.rejectionReason)}</p>` : ''}
         ${transaction ? `<p class="request-sub">Released ${new Date(transaction.releasedAt).toLocaleDateString()} · ${transaction.status === 'Returned' ? `Returned ${new Date(transaction.returnedAt).toLocaleDateString()} (${encode(transaction.condition)})` : 'Currently borrowed'}</p>` : ''}
       </div>
+      ${borrowerActions}
       ${mayReview || mayRelease ? `<div class="request-actions">
-        ${mayReview ? `<form data-action="review" class="form-stack review-form"><input type="hidden" name="request_id" value="${encode(request.id)}"><input name="reason" placeholder="Reason if rejecting" aria-label="Rejection reason"><button class="button small primary" name="decision" value="Approved">Approve</button><button class="button small danger-outline" name="decision" value="Rejected">Reject</button></form>` : ''}
+        ${mayReview ? `<form data-action="review" class="form-stack review-form"><input type="hidden" name="request_id" value="${encode(request.id)}"><input name="reason" placeholder="Reason if rejecting" aria-label="Rejection reason"><input type="date" name="availabilityDate" min="${nowDate()}" aria-label="Estimated availability date"><label class="checkbox-label"><input type="checkbox" name="availabilityUnknown">Availability date unknown</label><button class="button small primary" name="decision" value="Approved">Approve</button><button class="button small danger-outline" name="decision" value="Rejected">Reject</button></form>` : ''}
         ${mayRelease ? `<form data-action="release"><input type="hidden" name="request_id" value="${encode(request.id)}"><button class="button small primary">Record release</button></form>` : ''}
       </div>` : ''}
-      ${user.role === 'admin' && request.status === 'Pending' ? `<form data-action="assign" class="assign-form"><input type="hidden" name="request_id" value="${encode(request.id)}"><select name="staff_id" aria-label="Assign to staff"><option value="">Assign staff…</option>${state.users.filter((item) => item.role === 'staff' && item.active).map((staff) => `<option value="${encode(staff.id)}" ${request.assignedTo === staff.id ? 'selected' : ''}>${encode(staff.name)}</option>`).join('')}</select><button class="button small secondary">Save assignment</button></form>` : ''}
+      ${user.role === 'admin' && request.status === 'Pending' ? `<form data-action="assign" class="assign-form"><input type="hidden" name="request_id" value="${encode(request.id)}"><select name="staff_id" aria-label="Assign to administrator or staff"><option value="">Assign handler…</option>${state.users.filter((item) => ['admin', 'staff'].includes(item.role) && item.active).map((staff) => `<option value="${encode(staff.id)}" ${request.assignedTo === staff.id ? 'selected' : ''}>${encode(staff.name)} · ${encode(roleLabel(staff.role))}</option>`).join('')}</select><button class="button small secondary">Save assignment</button></form>` : ''}
     </article>`;
   }
 
@@ -394,6 +425,9 @@
           ${navLink('dashboard', 'Dashboard', '▦', page)}
           ${navLink('equipment', 'Equipment', '▤', page)}
           ${navLink('requests', 'Borrowing requests', '↗', page, user.role === 'admin' ? state.requests.filter((item) => item.status === 'Pending').length : 0)}
+          ${navLink('printers', 'Printer appointments', '◫', page)}
+          ${isStaff(user) ? navLink('offices', 'CICS offices', '⌂', page) : ''}
+          ${navLink('damages', 'Damage reports', '⚠', page, isStaff(user) ? state.damageReports.filter((item) => item.status === 'Open').length : 0)}
           ${isStaff(user) ? navLink('transactions', 'Issue & return', '⇄', page) : ''}
           ${isStaff(user) ? navLink('reports', 'Reports', '▥', page) : ''}
           ${user.role === 'admin' ? navLink('accounts', 'Accounts', '♙', page) : ''}
@@ -401,10 +435,10 @@
         </nav>
         <div class="sidebar-bottom"><div class="scope-note"><b>CICS inventory only</b><span>Equipment and requests are limited to the College of Information and Computer Sciences.</span></div>
           <div class="profile-mini"><span class="avatar">${encode(user.name.slice(0, 1).toUpperCase())}</span><span class="profile-copy"><b>${encode(user.name)}</b><small>${encode(roleLabel(user.role))}</small></span></div>
-          <button class="logout-button" data-action="logout">↪ Sign out</button>
+          <div class="profile-actions"><a class="profile-button" href="#profile">Edit profile</a><button class="logout-button" data-action="logout">↪ Sign out</button></div>
         </div>
       </aside>
-      <main class="main"><header class="topbar"><button class="menu-toggle" type="button" aria-label="Toggle navigation">☰</button><div class="topbar-title">CICS Equipment Desk <span>/</span> ${encode(page[0].toUpperCase() + page.slice(1))}</div><div class="topbar-right"><span class="date-label">${new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</span><a class="notification-link" href="#notifications" aria-label="Notifications">♧${unread ? `<i>${unread}</i>` : ''}</a></div></header>
+      <main class="main"><header class="topbar"><button class="menu-toggle" type="button" aria-label="Toggle navigation">☰</button><div class="topbar-title">CICS Equipment Desk <span>/</span> ${encode(page[0].toUpperCase() + page.slice(1))}</div><div class="topbar-right"><span class="date-label">${new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</span><a class="notification-link" href="#notifications" aria-label="Notifications">♧${unread ? `<i>${unread}</i>` : ''}</a><a class="topbar-profile" href="#profile" aria-label="Edit profile">${encode(user.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase())}</a><button class="topbar-logout" data-action="logout" type="button" aria-label="Sign out">Sign out</button></div></header>
         <div class="content">${displayNotice()}${content}<footer class="footer">CICS School Equipment Borrowing Management System <span>·</span> ZPPSU <span>·</span> Local browser storage</footer></div>
       </main>
     </div>`;
@@ -584,6 +618,8 @@
         <label>Equipment ID<input name="code" required maxlength="60" value="${encode(editing?.code || '')}"></label>
         <label>Equipment name<input name="name" required maxlength="150" value="${encode(editing?.name || '')}"></label>
         <label>Category<select name="category" required>${categories.map((category) => `<option ${editing?.category === category ? 'selected' : ''}>${encode(category)}</option>`).join('')}</select></label>
+        <label>Owning office<select name="officeId" ${editing ? 'disabled' : ''}>${state.offices.map((office) => `<option value="${encode(office.id)}" ${editing?.officeId === office.id ? 'selected' : ''}>${encode(office.name)}</option>`).join('')}</select></label>
+        <label>Accessibility<select name="accessibility">${['Student', 'Faculty only', 'Administrator approval', 'Not borrowable'].map((value) => `<option ${editing?.accessibility === value ? 'selected' : ''}>${encode(value)}</option>`).join('')}</select></label>
         <label>Total quantity<input type="number" name="quantity" min="${editing ? editing.borrowed + activeReservedQuantity(editing.id) : 0}" required value="${editing?.quantity ?? 1}"></label>
         <label>Condition<select name="condition">${conditions.map((condition) => `<option ${editing?.condition === condition ? 'selected' : ''}>${condition}</option>`).join('')}</select></label>
         <label>Equipment picture (optional)<input type="file" name="imageFile" accept="image/jpeg,image/png,image/webp"><small class="field-help">${editing ? 'Choose a new picture to replace the current one; leave empty to keep it.' : 'Choose a JPG, PNG, or WebP picture, up to 10 MB.'}</small></label>
@@ -608,7 +644,7 @@
           ${requestItemRow()}
         </div>
         <label>Purpose of borrowing<textarea name="purpose" rows="3" maxlength="2000" placeholder="Describe the class, laboratory, or academic activity." required></textarea></label>
-        <div class="form-grid"><label>Borrowing date<input type="date" name="borrowDate" min="${nowDate()}" value="${nowDate()}" required></label><label>Expected return date<input type="date" name="returnDate" min="${nowDate()}" value="${tomorrowDate()}" required></label></div>
+        <div class="form-grid"><label>Borrowing date<input type="date" name="borrowDate" min="${nowDate()}" value="${nowDate()}" required></label><label>Expected return date<input type="date" name="returnDate" min="${nowDate()}" max="${maxBorrowDate()}" value="${tomorrowDate()}" required><small class="field-help">Standard borrowing period is limited to 7 days.</small></label></div>
         <label class="checkbox-label"><input type="checkbox" name="acknowledgement" required><span>I accept responsibility for the equipment and will return it in the recorded condition by the expected date.</span></label>
         <button class="button primary">Submit request</button>
       </form>` : '<div class="alert error">Your CICS affiliation must be verified by an administrator before you can submit a request.</div>'}</section>` : '';
@@ -620,6 +656,12 @@
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
     return new Date(tomorrow.getTime() - tomorrow.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  }
+
+  function maxBorrowDate() {
+    const date = new Date();
+    date.setDate(date.getDate() + 7);
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   }
 
   function requestItemRow() {
@@ -635,7 +677,10 @@
     const rows = transactions.map((transaction) => {
       const request = state.requests.find((item) => item.id === transaction.requestId);
       const overdue = transaction.status === 'Borrowed' && transaction.returnDate < nowDate();
-      const returnAction = transaction.status === 'Borrowed' ? `<form data-action="return" class="return-form"><input type="hidden" name="transaction_id" value="${encode(transaction.id)}"><select name="condition" aria-label="Condition after return">${conditions.map((condition) => `<option>${condition}</option>`).join('')}</select><input name="notes" placeholder="Inspection notes (optional)" maxlength="500"><button class="button small primary">Record return</button></form>` : `<span>${encode(transaction.condition)}${transaction.notes ? `<small class="table-sub">${encode(transaction.notes)}</small>` : ''}</span>`;
+      const extensionAction = transaction.extensionPending
+        ? `<form data-action="extension-review" class="inline-action"><input type="hidden" name="transaction_id" value="${encode(transaction.id)}"><button class="button small primary" name="decision" value="Approved">Approve to ${moneyDate(transaction.extensionPending)}</button><button class="button small danger-outline" name="decision" value="Rejected">Reject</button></form>`
+        : '';
+      const returnAction = transaction.status === 'Borrowed' ? `${extensionAction}<form data-action="return" class="return-form"><input type="hidden" name="transaction_id" value="${encode(transaction.id)}"><select name="condition" aria-label="Condition after return">${conditions.map((condition) => `<option>${condition}</option>`).join('')}</select><input name="notes" placeholder="Inspection notes (optional)" maxlength="500"><button class="button small primary">Record return</button></form>` : `<span>${encode(transaction.condition)}${transaction.notes ? `<small class="table-sub">${encode(transaction.notes)}</small>` : ''}</span>`;
       return `<tr><td><b>REQ-${String(request?.number || '').padStart(4, '0')}</b><small class="table-sub">${encode(fullName(request?.borrowerId))}</small></td><td>${(request?.items || []).map((entry) => `<span class="table-item">${encode(equipmentById(entry.equipmentId)?.name || 'Removed equipment')} × ${entry.quantity}</span>`).join('')}</td><td>${moneyDate(transaction.releasedAt.slice(0, 10))}</td><td>${moneyDate(transaction.returnDate)}</td><td>${badge(overdue ? 'Overdue' : transaction.status)}</td><td>${returnAction}</td></tr>`;
     }).join('');
     return `${pageHeading('Equipment lifecycle', 'Issue & return', 'Record physical release, return, and post-return inspection.')}<section class="panel"><div class="panel-heading"><div><h2>Transactions</h2><p>Overdue transactions are highlighted automatically.</p></div></div>${transactions.length ? `<div class="table-wrap"><table><thead><tr><th>Request / borrower</th><th>Equipment</th><th>Released</th><th>Due</th><th>Status</th><th>Action / inspection</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty-state">No equipment has been released yet. Approve a request and record its release first.</div>'}</section>`;
@@ -686,6 +731,76 @@
       <section class="panel"><div class="panel-heading"><div><h2>System accounts</h2><p>${accounts.length} registered user${accounts.length === 1 ? '' : 's'}</p></div></div><div class="account-list">${accounts.map((account) => `<div class="account-row"><span class="avatar">${encode(account.name.slice(0, 1).toUpperCase())}</span><div class="account-detail"><b>${encode(account.name)}</b><small>${encode(account.email)} · ${encode(account.institutionalId)}</small><span>${encode(account.affiliation)} · ${encode(roleLabel(account.role))} · ${account.active ? 'Active' : 'Inactive'}${account.role === 'borrower' ? (account.verified ? ' · CICS verified' : ' · Verification needed') : ''}</span></div><div class="row-actions">${account.role === 'borrower' ? `<button class="button small secondary" data-action="view-account-activity" data-id="${encode(account.id)}">View borrowing</button>` : ''}${account.id !== currentUser().id ? `${account.role === 'borrower' && !account.verified && account.active ? `<button class="button small primary" data-action="verify-account" data-id="${encode(account.id)}">Verify CICS</button>` : ''}<button class="button small ${account.active ? 'danger-outline' : 'secondary'}" data-action="toggle-account" data-id="${encode(account.id)}">${account.active ? 'Deactivate' : 'Activate'}</button>` : '<span class="you-label">You</span>'}</div></div>`).join('')}</div></section></div>${borrowingHistory}`;
   }
 
+  function officesPage(user) {
+    const handlers = state.users.filter((account) => ['admin', 'staff'].includes(account.role) && account.active);
+    return `${pageHeading('Office-based administration', 'CICS offices', 'Assign administrators or staff to each office and monitor its permanently assigned equipment.')}
+      <div class="two-column">${state.offices.map((office) => {
+        const inCharge = state.users.find((account) => account.id === office.inChargeId);
+        const equipment = state.equipment.filter((item) => item.officeId === office.id);
+        const assignedRequests = state.requests.filter((request) => request.assignedTo && handlers.some((account) => account.id === request.assignedTo && account.officeId === office.id));
+        return `<section class="panel"><div class="panel-heading"><div><h2>${encode(office.name)}</h2><p>${encode(office.description)}</p></div><span class="badge muted">${equipment.length} item record(s)</span></div>
+          ${user.role === 'admin' ? `<form data-action="office-incharge" class="inline-form"><input type="hidden" name="officeId" value="${encode(office.id)}"><select name="staffId"><option value="">Unassigned</option>${handlers.map((account) => `<option value="${encode(account.id)}" ${account.id === office.inChargeId ? 'selected' : ''}>${encode(account.name)} · ${encode(roleLabel(account.role))}</option>`).join('')}</select><button class="button small secondary">Save in-charge</button></form>` : ''}
+          <p class="request-sub">In-charge: <b>${encode(inCharge?.name || 'Not assigned')}</b></p>
+          <div class="tag-list">${equipment.length ? equipment.map((item) => `<span class="category-tag">${encode(item.name)} · ${item.quantity}</span>`).join('') : '<span class="category-tag">No assigned equipment</span>'}</div>
+        </section>`;
+      }).join('')}</div>`;
+  }
+
+  function printersPage(user) {
+    const printers = state.equipment.filter((item) => item.name.toLowerCase().includes('printer') && item.condition === 'Good');
+    const appointments = state.printerAppointments
+      .filter((appointment) => user.role === 'borrower' ? appointment.borrowerId === user.id : true)
+      .sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`));
+    const form = user.role === 'borrower' ? `<section class="panel"><div class="panel-heading"><div><h2>Schedule printer use</h2><p>The system automatically assigns an available printer in the selected office.</p></div></div>
+      <form data-action="printer-book" class="form-grid">
+        <label>Office<select name="officeId" required>${state.offices.map((office) => `<option value="${encode(office.id)}">${encode(office.name)}</option>`).join('')}</select></label>
+        <label>Date<input type="date" name="date" min="${nowDate()}" required></label>
+        <label>Time<input type="time" name="time" required></label>
+        <label>Purpose<textarea name="purpose" rows="2" maxlength="500" required></textarea></label>
+        <div class="span-2 form-actions"><button class="button primary">Schedule automatically</button></div>
+      </form></section>` : '';
+    const rows = appointments.map((appointment) => {
+      const printer = equipmentById(appointment.equipmentId);
+      return `<tr><td><b>${encode(printer?.name || 'Printer')}</b><small class="table-sub">${encode(printer?.code || '')}</small></td><td>${encode(fullName(appointment.borrowerId))}</td><td>${encode(appointment.officeId)}</td><td>${moneyDate(appointment.date)} · ${encode(appointment.time)}</td><td>${badge(appointment.status)}</td><td>${appointment.status === 'Scheduled' && (user.role === 'admin' || appointment.borrowerId === user.id) ? `<button class="button small danger-outline" data-action="printer-cancel" data-id="${encode(appointment.id)}">Cancel</button>` : '—'}</td></tr>`;
+    }).join('');
+    return `${pageHeading('Dedicated service', 'Printer appointments', 'Schedule printing without using the conventional borrowing workflow.')}${form}
+      <section class="panel"><div class="panel-heading"><div><h2>Appointments</h2><p>${printers.length} available printer record(s)</p></div></div>${rows ? `<div class="table-wrap"><table><thead><tr><th>Printer</th><th>Student / faculty</th><th>Office</th><th>Schedule</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty-state">No printer appointments yet.</div>'}</section>`;
+  }
+
+  function damagesPage(user) {
+    const reports = state.damageReports
+      .filter((report) => user.role === 'borrower' ? report.reporterId === user.id : true)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const form = user.role === 'borrower' ? `<section class="panel"><div class="panel-heading"><div><h2>Report damaged equipment</h2><p>Include a description and optional photographic evidence.</p></div></div>
+      <form data-action="damage-report" class="form-grid">
+        <label>Equipment<select name="equipmentId" required><option value="">Select equipment</option>${state.equipment.map((item) => `<option value="${encode(item.id)}">${encode(item.name)} · ${encode(item.code)}</option>`).join('')}</select></label>
+        <label>Photograph<input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
+        <label class="span-2">Damage description<textarea name="description" rows="3" maxlength="1000" required></textarea></label>
+        <div class="span-2 form-actions"><button class="button primary">Submit report</button></div>
+      </form></section>` : '';
+    const rows = reports.map((report) => `<tr><td><b>${encode(equipmentById(report.equipmentId)?.name || 'Equipment')}</b></td><td>${encode(fullName(report.reporterId))}</td><td>${encode(report.description)}</td><td>${badge(report.status)}</td><td>${report.status === 'Open' && isStaff(user) ? `<button class="button small secondary" data-action="damage-resolve" data-id="${encode(report.id)}">Mark resolved</button>` : '—'}</td></tr>`).join('');
+    return `${pageHeading('Equipment care', 'Damage reports', 'Submit and review damage reports with photographic evidence.')}${form}
+      <section class="panel"><div class="panel-heading"><div><h2>Reports</h2><p>${reports.length} record(s)</p></div></div>${rows ? `<div class="table-wrap"><table><thead><tr><th>Equipment</th><th>Reported by</th><th>Description</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty-state">No damage reports yet.</div>'}</section>`;
+  }
+
+  function profilePage(user) {
+    const handledOffices = state.offices.filter((office) => office.inChargeId === user.id);
+    return `${pageHeading('Personal settings', 'Edit profile', 'Update your account details and password.')}
+      <div class="two-column"><section class="panel"><div class="panel-heading"><div><h2>Account information</h2><p>Your profile details are stored in this browser.</p></div></div>
+        <form data-action="profile-update" class="form-stack">
+          <label>Full name<input name="name" maxlength="120" required value="${encode(user.name)}"></label>
+          <label>Email<input type="email" name="email" maxlength="190" required value="${encode(user.email)}"></label>
+          <label>Student / employee ID<input name="institutionalId" maxlength="60" required value="${encode(user.institutionalId)}"></label>
+          <label>Course / department<input name="affiliation" maxlength="120" required value="${encode(user.affiliation)}"></label>
+          ${user.role === 'borrower' ? `<label>Account type<select name="accountType"><option ${user.accountType === 'Student' ? 'selected' : ''}>Student</option><option ${user.accountType === 'Faculty' ? 'selected' : ''}>Faculty</option></select></label>` : ''}
+          <label>New password (leave blank to keep current password)<div class="password-field"><input type="password" name="password" minlength="8" autocomplete="new-password"><button type="button" class="password-toggle" data-action="toggle-password" aria-label="Show password" aria-pressed="false">Show</button></div></label>
+          <button class="button primary">Save profile</button>
+        </form></section>
+        <section class="panel"><div class="panel-heading"><div><h2>Account summary</h2><p>Current role and responsibilities.</p></div></div>
+          <div class="equipment-detail-list"><div><dt>Role</dt><dd>${encode(roleLabel(user.role))}</dd></div><div><dt>Status</dt><dd>${user.active ? 'Active' : 'Inactive'}</dd></div><div><dt>Office assignment</dt><dd>${handledOffices.length ? encode(handledOffices.map((office) => office.name).join(', ')) : 'No office assigned'}</dd></div><div><dt>CICS verification</dt><dd>${user.role === 'borrower' ? (user.verified ? 'Verified' : 'Pending') : 'Verified'}</dd></div></div>
+        </section></div>`;
+  }
+
   function notificationsPage(user) {
     const messages = state.notifications.filter((item) => item.userId === user.id);
     return `${pageHeading('Updates', 'Notifications', 'Request status and equipment activity updates.', messages.some((item) => !item.read) ? '<button class="button secondary" data-action="read-notifications">Mark all read</button>' : '')}
@@ -712,7 +827,8 @@
     }
     const permitted = {
       dashboard: true, equipment: true, requests: true, transactions: isStaff(user),
-      reports: isStaff(user), accounts: user.role === 'admin', notifications: true
+      reports: isStaff(user), accounts: user.role === 'admin', notifications: true,
+      offices: isStaff(user), printers: true, damages: true, profile: true
     };
     if (!permitted[page]) {
       flash('You do not have permission to access that page.', 'error');
@@ -726,7 +842,11 @@
       transactions: () => transactionsPage(user),
       reports: () => reportsPage(user),
       accounts: accountsPage,
-      notifications: () => notificationsPage(user)
+      notifications: () => notificationsPage(user),
+      offices: () => officesPage(user),
+      printers: () => printersPage(user),
+      damages: () => damagesPage(user),
+      profile: () => profilePage(user)
     };
     app.innerHTML = shell(page, (pages[page] || pages.dashboard)(), user);
   }
@@ -821,7 +941,35 @@
       const user = currentUser();
       if (!user) throw new Error('Please sign in again.');
 
-      if (action === 'equipment-save') {
+      if (action === 'profile-update') {
+        const name = String(data.get('name') || '').trim();
+        const email = String(data.get('email') || '').trim().toLowerCase();
+        const institutionalId = String(data.get('institutionalId') || '').trim();
+        const affiliation = String(data.get('affiliation') || '').trim();
+        const password = String(data.get('password') || '');
+        if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !institutionalId || !affiliation)
+          throw new Error('Enter a valid name, email, institutional ID, and affiliation.');
+        if (password && password.length < 8) throw new Error('A new password must contain at least 8 characters.');
+        if (state.users.some((account) => account.id !== user.id && account.email.toLowerCase() === email))
+          throw new Error('That email address is already registered.');
+        if (state.users.some((account) => account.id !== user.id && String(account.institutionalId).toLowerCase() === institutionalId.toLowerCase()))
+          throw new Error('That institutional ID is already registered.');
+        user.name = name;
+        user.email = email;
+        user.institutionalId = institutionalId;
+        user.affiliation = affiliation;
+        if (user.role === 'borrower') user.accountType = String(data.get('accountType') || user.accountType);
+        if (password) {
+          const passwordRecord = await createPasswordHash(password);
+          user.passwordSalt = passwordRecord.salt;
+          user.passwordHash = passwordRecord.hash;
+        }
+        log('profile_updated', user.email);
+        saveState();
+        flash('Profile updated.');
+        navigate('profile');
+        return;
+      } else if (action === 'equipment-save') {
         if (user.role !== 'admin') throw new Error('Administrator access only.');
         const id = String(data.get('equipmentId') || '');
         const existing = id ? equipmentById(id) : null;
@@ -830,6 +978,8 @@
         const category = String(data.get('category')).trim();
         const quantity = Number(data.get('quantity'));
         const condition = String(data.get('condition'));
+        const officeId = existing?.officeId || String(data.get('officeId') || 'comlab');
+        const accessibility = String(data.get('accessibility') || 'Student');
         if (!code || !name || !state.categories.some((item) => item.name === category) || !Number.isInteger(quantity) || quantity < 0 || !conditions.includes(condition)) {
           throw new Error('Enter valid equipment details and a non-negative whole-number quantity.');
         }
@@ -852,7 +1002,7 @@
           : existing?.imageCredit || (image === seededImage?.path ? seededImage?.credit : '') || '';
         const updated = {
           id: id || uid('eq'), code, name, category, description: String(data.get('description') || '').trim(),
-          quantity, available: condition === 'Good' ? quantity - borrowed : 0, borrowed, condition, image, imageSource, imageCredit,
+          quantity, available: condition === 'Good' ? quantity - borrowed : 0, borrowed, condition, officeId, accessibility, image, imageSource, imageCredit,
           icon: existing?.icon || '▤'
         };
         if (existing) state.equipment[state.equipment.indexOf(existing)] = updated;
@@ -879,6 +1029,8 @@
           || borrowDate < nowDate() || returnDate <= borrowDate || data.get('acknowledgement') !== 'on') {
           throw new Error('Provide a purpose, valid borrowing dates, and accept the responsibility acknowledgement.');
         }
+        const borrowingDays = Math.round((new Date(`${returnDate}T00:00:00Z`) - new Date(`${borrowDate}T00:00:00Z`)) / 86400000);
+        if (borrowingDays > 7) throw new Error('Standard borrowing requests cannot exceed 7 days. Request an extension after approval.');
         const items = equipmentIds.map((equipmentId, index) => ({ equipmentId, quantity: quantities[index] }));
         if (!items.length || items.some((item) => !item.equipmentId || !Number.isInteger(item.quantity) || item.quantity < 1) || new Set(equipmentIds).size !== equipmentIds.length) {
           throw new Error('Select unique equipment items and a quantity of at least one.');
@@ -886,32 +1038,77 @@
         for (const entry of items) {
           const item = equipmentById(entry.equipmentId);
           if (!item || item.condition !== 'Good' || item.available < entry.quantity) throw new Error(`Requested quantity is unavailable for ${item?.name || 'an item'}.`);
+          if (item.accessibility === 'Not borrowable') throw new Error(`${item.name} is not borrowable.`);
+          if (item.accessibility === 'Faculty only' && user.accountType !== 'Faculty') throw new Error(`${item.name} is restricted to faculty borrowers.`);
         }
         const request = { id: uid('req'), number: state.nextRequest++, borrowerId: user.id, purpose, borrowDate, returnDate, items, status: 'Pending', assignedTo: null, rejectionReason: '', createdAt: new Date().toISOString() };
         state.requests.unshift(request);
         state.users.filter((item) => item.role === 'admin' && item.active).forEach((admin) => notify(admin.id, `New borrowing request #${request.number} is pending review.`));
         log('request_submitted', `Request #${request.number}`);
         flash('Borrowing request submitted for approval.');
+      } else if (action === 'request-cancel') {
+        const request = state.requests.find((item) => item.id === data.get('request_id') && item.borrowerId === user.id);
+        if (!request || request.status !== 'Pending') throw new Error('Only a pending request can be cancelled.');
+        request.status = 'Cancelled';
+        log('request_cancelled', `Request #${request.number}`);
+        notify(user.id, `Your borrowing request #${request.number} was cancelled.`);
+        flash('Borrowing request cancelled.');
+      } else if (action === 'request-reschedule') {
+        const request = state.requests.find((item) => item.id === data.get('request_id') && item.borrowerId === user.id);
+        const borrowDate = String(data.get('borrowDate'));
+        const returnDate = String(data.get('returnDate'));
+        if (!request || !['Pending', 'Approved'].includes(request.status) || !isValidDate(borrowDate) || !isValidDate(returnDate)
+          || borrowDate < nowDate() || returnDate <= borrowDate) throw new Error('Provide valid new borrowing dates.');
+        const days = Math.round((new Date(`${returnDate}T00:00:00Z`) - new Date(`${borrowDate}T00:00:00Z`)) / 86400000);
+        if (days > 7) throw new Error('Rescheduled borrowing cannot exceed 7 days.');
+        request.borrowDate = borrowDate;
+        request.returnDate = returnDate;
+        log('request_rescheduled', `Request #${request.number}: ${borrowDate} to ${returnDate}`);
+        state.users.filter((item) => isStaff(item) && item.active).forEach((staff) => notify(staff.id, `Request #${request.number} was rescheduled.`));
+        flash('Borrowing schedule updated.');
+      } else if (action === 'request-extension') {
+        const request = state.requests.find((item) => item.id === data.get('request_id') && item.borrowerId === user.id);
+        const transaction = request && state.transactions.find((item) => item.requestId === request.id && item.status === 'Borrowed');
+        const returnDate = String(data.get('returnDate'));
+        if (!request || !transaction || !isValidDate(returnDate) || returnDate <= transaction.returnDate)
+          throw new Error('Choose a valid later return date for the extension.');
+        const days = Math.round((new Date(`${returnDate}T00:00:00Z`) - new Date(`${request.borrowDate}T00:00:00Z`)) / 86400000);
+        if (days > 7) throw new Error('The extension can be considered only within the approved 7-day limit.');
+        transaction.extensionPending = returnDate;
+        state.users.filter((item) => isStaff(item) && item.active).forEach((staff) => notify(staff.id, `Request #${request.number} requested an extension to ${moneyDate(returnDate)}.`));
+        log('extension_requested', `Request #${request.number}: proposed return ${returnDate}`);
+        flash('Extension request sent to an administrator.');
       } else if (action === 'review') {
         if (!isStaff(user)) throw new Error('Staff access only.');
         const request = state.requests.find((item) => item.id === data.get('request_id'));
         const decision = String(event.submitter?.value || data.get('decision'));
         const reason = String(data.get('reason') || '').trim();
+        const availabilityDate = String(data.get('availabilityDate') || '');
+        const availabilityUnknown = data.get('availabilityUnknown') === 'on';
         if (!request || request.status !== 'Pending' || (user.role === 'staff' && request.assignedTo !== user.id)) throw new Error('This request is no longer pending or is assigned to another staff member.');
         if (!['Approved', 'Rejected'].includes(decision) || (decision === 'Rejected' && !reason)) throw new Error('Choose approve or reject. A reason is required when rejecting.');
         if (decision === 'Approved') assertRequestItemsAvailable(request.items);
         request.status = decision;
         request.reviewedBy = user.id;
         request.rejectionReason = decision === 'Rejected' ? reason : '';
-        notify(request.borrowerId, `Your request #${request.number} was ${decision.toLowerCase()}${decision === 'Rejected' ? `: ${reason}` : '.'}`);
+        if (decision === 'Rejected') {
+          request.availabilityDate = availabilityUnknown ? '' : availabilityDate;
+          request.availabilityUnknown = availabilityUnknown;
+          const availabilityText = availabilityUnknown
+            ? 'The availability date is currently unknown.'
+            : availabilityDate ? `Estimated availability: ${moneyDate(availabilityDate)}.` : 'No estimated availability date was provided.';
+          notify(request.borrowerId, `Your request #${request.number} was rejected: ${reason} ${availabilityText}`);
+        } else {
+          notify(request.borrowerId, `Your request #${request.number} was approved.`);
+        }
         log(`request_${decision.toLowerCase()}`, `Request #${request.number}${decision === 'Rejected' ? `: ${reason}` : ''}`);
         flash(`Request ${decision.toLowerCase()}.`);
       } else if (action === 'assign') {
         if (user.role !== 'admin') throw new Error('Administrator access only.');
         const request = state.requests.find((item) => item.id === data.get('request_id'));
         const staffId = String(data.get('staff_id') || '');
-        const staff = state.users.find((item) => item.id === staffId && item.role === 'staff' && item.active);
-        if (!request || request.status !== 'Pending' || !staff) throw new Error('Select an active staff account for a pending request.');
+        const staff = state.users.find((item) => item.id === staffId && ['admin', 'staff'].includes(item.role) && item.active);
+        if (!request || request.status !== 'Pending' || !staff) throw new Error('Select an active administrator or staff account for a pending request.');
         request.assignedTo = staff.id;
         notify(staff.id, `Borrowing request #${request.number} was assigned to you.`);
         log('request_assigned', `Request #${request.number} assigned to ${staff.name}`);
@@ -955,6 +1152,61 @@
         notify(request.borrowerId, `Return for request #${request.number} was recorded (${condition.toLowerCase()}).`);
         log('equipment_returned', `Request #${request.number}, condition: ${condition}`);
         flash(condition === 'Good' ? 'Return recorded. Equipment is back in available stock.' : `Return recorded. Equipment marked ${condition.toLowerCase()} and is unavailable.`);
+      } else if (action === 'extension-review') {
+        if (!isStaff(user)) throw new Error('Staff access only.');
+        const transaction = state.transactions.find((item) => item.id === data.get('transaction_id') && item.status === 'Borrowed');
+        const request = transaction && state.requests.find((item) => item.id === transaction.requestId);
+        const decision = String(event.submitter?.value || '');
+        if (!transaction?.extensionPending || !request || (user.role === 'staff' && request.assignedTo !== user.id))
+          throw new Error('This extension request is no longer available.');
+        if (!['Approved', 'Rejected'].includes(decision)) throw new Error('Choose approve or reject for the extension.');
+        if (decision === 'Approved') {
+          transaction.returnDate = transaction.extensionPending;
+          request.returnDate = transaction.extensionPending;
+        }
+        const proposed = transaction.extensionPending;
+        delete transaction.extensionPending;
+        notify(request.borrowerId, `Your extension request to ${moneyDate(proposed)} was ${decision.toLowerCase()}.`);
+        log(`extension_${decision.toLowerCase()}`, `Request #${request.number}`);
+        flash(`Extension ${decision.toLowerCase()}.`);
+      } else if (action === 'office-incharge') {
+        if (user.role !== 'admin') throw new Error('Administrator access only.');
+        const office = state.offices.find((item) => item.id === data.get('officeId'));
+        const staffId = String(data.get('staffId') || '');
+        const staff = staffId ? state.users.find((item) => item.id === staffId && ['admin', 'staff'].includes(item.role) && item.active) : null;
+        if (!office || (staffId && !staff)) throw new Error('Select a valid active staff account.');
+        office.inChargeId = staff?.id || null;
+        if (staff) staff.officeId = office.id;
+        log('office_incharge_updated', `${office.name}: ${staff?.name || 'Unassigned'}`);
+        flash('Office in-charge updated.');
+      } else if (action === 'printer-book') {
+        if (user.role !== 'borrower') throw new Error('Student or faculty borrower access only.');
+        const officeId = String(data.get('officeId'));
+        const date = String(data.get('date'));
+        const time = String(data.get('time'));
+        const purpose = String(data.get('purpose')).trim();
+        if (!state.offices.some((office) => office.id === officeId) || !isValidDate(date) || date < nowDate() || !time || !purpose)
+          throw new Error('Complete the printer appointment details.');
+        const availablePrinter = state.equipment.find((item) =>
+          item.name.toLowerCase().includes('printer') && item.officeId === officeId
+          && item.condition === 'Good' && item.available > 0
+          && !state.printerAppointments.some((appointment) => appointment.equipmentId === item.id && appointment.date === date && appointment.time === time && appointment.status === 'Scheduled'));
+        if (!availablePrinter) throw new Error('No printer is available in that office at the selected schedule.');
+        state.printerAppointments.unshift({ id: uid('print'), borrowerId: user.id, equipmentId: availablePrinter.id, officeId, date, time, purpose, status: 'Scheduled', createdAt: new Date().toISOString() });
+        state.users.filter((item) => isStaff(item) && item.active).forEach((staff) => notify(staff.id, `Printer appointment scheduled in ${officeById(officeId)?.name || officeId}.`));
+        log('printer_appointment_created', `${officeById(officeId)?.name}: ${date} ${time}`);
+        flash(`Printer appointment scheduled automatically: ${availablePrinter.name}.`);
+      } else if (action === 'damage-report') {
+        if (user.role !== 'borrower') throw new Error('Borrower access only.');
+        const equipmentId = String(data.get('equipmentId'));
+        const description = String(data.get('description')).trim();
+        if (!equipmentById(equipmentId) || !description) throw new Error('Select equipment and describe the damage.');
+        const photoFile = data.get('photo');
+        const photo = photoFile && photoFile.size > 0 ? await readEquipmentImage(photoFile) : '';
+        state.damageReports.unshift({ id: uid('damage'), reporterId: user.id, equipmentId, description, photo, status: 'Open', createdAt: new Date().toISOString() });
+        state.users.filter((item) => isStaff(item) && item.active).forEach((staff) => notify(staff.id, 'A new equipment damage report was submitted.'));
+        log('damage_report_submitted', equipmentById(equipmentId)?.code || equipmentId);
+        flash('Damage report submitted.');
       } else {
         throw new Error('Unknown action.');
       }
@@ -1081,6 +1333,27 @@
       log('notifications_read', 'Marked all notifications as read');
       saveState();
       flash('Notifications marked as read.');
+      render();
+    } else if (action === 'printer-cancel') {
+      const appointment = state.printerAppointments.find((item) => item.id === target.dataset.id
+        && (user?.role === 'admin' || item.borrowerId === user?.id));
+      if (!appointment) return;
+      appointment.status = 'Cancelled';
+      log('printer_appointment_cancelled', `${appointment.date} ${appointment.time}`);
+      flash('Printer appointment cancelled.');
+      saveState();
+      render();
+    } else if (action === 'damage-resolve') {
+      if (!isStaff(user)) return;
+      const report = state.damageReports.find((item) => item.id === target.dataset.id);
+      if (!report) return;
+      report.status = 'Resolved';
+      report.resolvedBy = user.id;
+      report.resolvedAt = new Date().toISOString();
+      notify(report.reporterId, 'Your equipment damage report has been reviewed and resolved.');
+      log('damage_report_resolved', equipmentById(report.equipmentId)?.code || report.equipmentId);
+      flash('Damage report resolved.');
+      saveState();
       render();
     } else if (action === 'export') {
       exportReport();

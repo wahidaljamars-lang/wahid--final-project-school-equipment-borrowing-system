@@ -41,6 +41,12 @@ These are public demonstration credentials, not production accounts. Accounts ar
 - Borrowing requests with purpose, dates, item quantities, acknowledgement, review/assignment, approval or rejection, release, and return inspections.
 - Overdue monitoring, notifications, activity history, printable reports, and CSV export.
 - Responsive layouts for desktop and mobile.
+- Office-based inventory ownership across ComLab, Internet Lab, Robotics Lab, Faculty Office, and NetLab.
+- Office administrator/in-charge assignment and office-specific transaction access.
+- Equipment accessibility controls, a 7-day standard borrowing limit, cancellation/rescheduling, extensions, and admin review.
+- Automatic printer appointment assignment within the selected CICS office.
+- Damage reports with optional photographic evidence and return inspection records.
+- Editable user profiles, visible logout controls, larger interface typography, and administrator office-handler assignment.
 
 ## Data and security limitations
 
