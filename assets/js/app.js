@@ -11,30 +11,18 @@
     'Other Laboratory Equipment'
   ];
   const sampleEquipment = [
-    ['CICS-CE-001', 'Desktop Computer', 'Computer Equipment', 'Desktop workstation for laboratory activities.', 12, 'Good', '🖥️'],
-    ['CICS-CE-002', 'Laptop Computer', 'Computer Equipment', 'Portable computer for academic presentations and activities.', 8, 'Good', '💻'],
-    ['CICS-CE-003', 'Computer Monitor', 'Computer Equipment', '24-inch display for laboratory use.', 10, 'Good', '🖥️'],
-    ['CICS-CE-004', 'Keyboard', 'Computer Equipment', 'USB keyboard for a desktop computer.', 16, 'Good', '⌨️'],
-    ['CICS-CE-005', 'Computer Mouse', 'Computer Equipment', 'USB optical mouse.', 16, 'Good', '🖱️'],
-    ['CICS-CE-006', 'System Unit', 'Computer Equipment', 'Desktop computer system unit for laboratory use.', 8, 'Good', '🖥️'],
-    ['CICS-NE-001', 'Router', 'Networking Equipment', 'Wireless router for networking exercises.', 4, 'Good', '📡'],
-    ['CICS-NE-002', 'Network Switch', 'Networking Equipment', '24-port network switch for laboratory activities.', 5, 'Good', '🔌'],
-    ['CICS-NE-003', 'Ethernet Cable', 'Networking Equipment', 'Patch cable for network setup and testing.', 30, 'Good', '🧵'],
-    ['CICS-NE-004', 'LAN Tester', 'Networking Equipment', 'Cable tester for Ethernet wiring exercises.', 6, 'Good', '🧰'],
-    ['CICS-NE-005', 'Network Crimping Tool', 'Networking Equipment', 'Crimping tool for network cable termination.', 5, 'Good', '🛠️'],
-    ['CICS-PE-001', 'Projector', 'Presentation Equipment', 'Portable projector for classroom presentations.', 4, 'Good', '📽️'],
-    ['CICS-PE-002', 'Projector Screen', 'Presentation Equipment', 'Portable pull-up projection screen.', 3, 'Good', '🎞️'],
-    ['CICS-PE-003', 'Extension Cord', 'Presentation Equipment', 'Extension cord for approved classroom use.', 10, 'Good', '🔌'],
-    ['CICS-PE-004', 'HDMI Cable', 'Presentation Equipment', 'HDMI display cable.', 12, 'Good', '〰️'],
-    ['CICS-PE-005', 'VGA Cable', 'Presentation Equipment', 'VGA display cable for classroom presentations.', 8, 'Good', '〰️'],
-    ['CICS-PD-001', 'Printer', 'Peripheral Devices', 'Color inkjet printer for laboratory use.', 2, 'Good', '🖨️'],
-    ['CICS-PD-002', 'Speakers', 'Peripheral Devices', 'Compact computer speaker set.', 5, 'Good', '🔊'],
-    ['CICS-PD-003', 'Webcam', 'Peripheral Devices', 'USB webcam for online activities.', 4, 'Good', '📷'],
-    ['CICS-PD-004', 'Microphone', 'Peripheral Devices', 'Wired microphone for presentations.', 4, 'Good', '🎙️'],
-    ['CICS-PD-005', 'Headset', 'Peripheral Devices', 'Headset for computer laboratory activities.', 6, 'Good', '🎧'],
-    ['CICS-OL-001', 'AVR', 'Other Laboratory Equipment', 'Automatic voltage regulator for laboratory equipment.', 6, 'Good', '⚡'],
-    ['CICS-OL-002', 'Power Strip', 'Other Laboratory Equipment', 'Surge-protected power strip.', 8, 'Good', '🔋'],
-    ['CICS-OL-003', 'Laboratory Equipment Kit', 'Other Laboratory Equipment', 'General CICS laboratory equipment kit for approved academic use.', 2, 'Good', '🧰']
+    ['CICS-CE-001', 'Desktop Computer', 'Computer Equipment', 'Desktop workstation for laboratory activities.', 4, 'Good', '🖥️'],
+    ['CICS-CE-002', 'Laptop Computer', 'Computer Equipment', 'Portable computer for academic presentations and activities.', 3, 'Good', '💻'],
+    ['CICS-CE-003', 'Computer Monitor', 'Computer Equipment', '24-inch display for laboratory use.', 4, 'Good', '🖥️'],
+    ['CICS-CE-004', 'Keyboard', 'Computer Equipment', 'USB keyboard for a desktop computer.', 6, 'Good', '⌨️'],
+    ['CICS-CE-005', 'Computer Mouse', 'Computer Equipment', 'USB optical mouse.', 6, 'Good', '🖱️'],
+    ['CICS-NE-001', 'Router', 'Networking Equipment', 'Wireless router for networking exercises.', 2, 'Good', '📡'],
+    ['CICS-NE-002', 'Network Switch', 'Networking Equipment', '24-port network switch for laboratory activities.', 2, 'Good', '🔌'],
+    ['CICS-NE-003', 'Ethernet Cable', 'Networking Equipment', 'Patch cable for network setup and testing.', 8, 'Good', '🧵'],
+    ['CICS-PE-001', 'Projector', 'Presentation Equipment', 'Portable projector for classroom presentations.', 2, 'Good', '📽️'],
+    ['CICS-PE-002', 'Projector Screen', 'Presentation Equipment', 'Portable pull-up projection screen.', 2, 'Good', '🎞️'],
+    ['CICS-PD-001', 'Printer', 'Peripheral Devices', 'Color inkjet printer for laboratory use.', 1, 'Good', '🖨️'],
+    ['CICS-PD-003', 'Webcam', 'Peripheral Devices', 'USB webcam for online activities.', 2, 'Good', '📷']
   ];
 
   const seedEquipmentImages = {
@@ -344,6 +332,10 @@
     const assigned = request.assignedTo ? fullName(request.assignedTo) : 'Unassigned';
     const mayReview = isStaff(user) && request.status === 'Pending' && (user.role === 'admin' || !request.assignedTo || request.assignedTo === user.id);
     const mayRelease = isStaff(user) && request.status === 'Approved' && !transaction && (user.role === 'admin' || request.assignedTo === user.id);
+    const mayReconsider = isStaff(user) && request.status === 'Approved' && !transaction && (user.role === 'admin' || request.assignedTo === user.id);
+    const approvedDocuments = request.status === 'Approved' && user.role === 'borrower' && request.borrowerId === user.id
+      ? `<div class="document-actions"><button class="button small secondary" data-action="download-document" data-request-id="${encode(request.id)}" data-document="receipt">Download request receipt PDF</button><button class="button small secondary" data-action="download-document" data-request-id="${encode(request.id)}" data-document="liability">Download liability agreement PDF</button></div>`
+      : '';
     const borrowerActions = user.role === 'borrower' && request.borrowerId === user.id
       ? `<div class="request-actions">
           ${request.status === 'Pending' ? '<form data-action="request-cancel" class="inline-action"><input type="hidden" name="request_id" value="' + encode(request.id) + '"><button class="button small danger-outline">Cancel request</button></form>' : ''}
@@ -359,12 +351,15 @@
         <div class="request-items-inline">${requestItemsMarkup(request)}</div>
         <div class="request-dates"><span>Borrow: <b>${moneyDate(request.borrowDate)}</b></span><span>Expected return: <b>${moneyDate(request.returnDate)}</b></span>${isStaff(user) ? `<span>Assigned: <b>${encode(assigned)}</b></span>` : ''}</div>
         ${request.rejectionReason ? `<p class="reject-reason">Reason: ${encode(request.rejectionReason)}</p>` : ''}
+        ${request.availabilityDate || request.availabilityUnknown ? `<p class="availability-note">${request.availabilityUnknown ? 'Estimated availability: To be announced.' : `Estimated availability: ${moneyDate(request.availabilityDate)}.`}</p>` : ''}
         ${transaction ? `<p class="request-sub">Released ${new Date(transaction.releasedAt).toLocaleDateString()} · ${transaction.status === 'Returned' ? `Returned ${new Date(transaction.returnedAt).toLocaleDateString()} (${encode(transaction.condition)})` : 'Currently borrowed'}</p>` : ''}
+        ${approvedDocuments}
       </div>
       ${borrowerActions}
       ${mayReview || mayRelease ? `<div class="request-actions">
         ${mayReview ? `<form data-action="review" class="form-stack review-form"><input type="hidden" name="request_id" value="${encode(request.id)}"><input name="reason" placeholder="Reason if rejecting" aria-label="Rejection reason"><input type="date" name="availabilityDate" min="${nowDate()}" aria-label="Estimated availability date"><label class="checkbox-label"><input type="checkbox" name="availabilityUnknown">Availability date unknown</label><button class="button small primary" name="decision" value="Approved">Approve</button><button class="button small danger-outline" name="decision" value="Rejected">Reject</button></form>` : ''}
         ${mayRelease ? `<form data-action="release"><input type="hidden" name="request_id" value="${encode(request.id)}"><button class="button small primary">Record release</button></form>` : ''}
+        ${mayReconsider ? `<form data-action="reconsider" class="form-stack review-form"><input type="hidden" name="request_id" value="${encode(request.id)}"><input name="reason" required placeholder="Reason equipment is unavailable" aria-label="Rejection reason"><input type="date" name="availabilityDate" min="${nowDate()}" aria-label="Estimated availability date"><label class="checkbox-label"><input type="checkbox" name="availabilityUnknown">Availability date unknown</label><button class="button small danger-outline">Reject approved request</button></form>` : ''}
       </div>` : ''}
       ${user.role === 'admin' && request.status === 'Pending' ? `<form data-action="assign" class="assign-form"><input type="hidden" name="request_id" value="${encode(request.id)}"><select name="staff_id" aria-label="Assign to administrator or staff"><option value="">Assign handler…</option>${state.users.filter((item) => ['admin', 'staff'].includes(item.role) && item.active).map((staff) => `<option value="${encode(staff.id)}" ${request.assignedTo === staff.id ? 'selected' : ''}>${encode(staff.name)} · ${encode(roleLabel(staff.role))}</option>`).join('')}</select><button class="button small secondary">Save assignment</button></form>` : ''}
     </article>`;
@@ -1103,6 +1098,29 @@
         }
         log(`request_${decision.toLowerCase()}`, `Request #${request.number}${decision === 'Rejected' ? `: ${reason}` : ''}`);
         flash(`Request ${decision.toLowerCase()}.`);
+      } else if (action === 'reconsider') {
+        if (!isStaff(user)) throw new Error('Staff access only.');
+        const request = state.requests.find((item) => item.id === data.get('request_id'));
+        const reason = String(data.get('reason') || '').trim();
+        const availabilityDate = String(data.get('availabilityDate') || '');
+        const availabilityUnknown = data.get('availabilityUnknown') === 'on';
+        if (!request || request.status !== 'Approved' || state.transactions.some((item) => item.requestId === request.id)
+          || (user.role === 'staff' && request.assignedTo !== user.id)) {
+          throw new Error('Only an approved request that has not been released can be changed.');
+        }
+        if (!reason) throw new Error('Provide a reason for rejecting this approved request.');
+        if (availabilityDate && !isValidDate(availabilityDate)) throw new Error('Choose a valid availability date.');
+        request.status = 'Rejected';
+        request.reviewedBy = user.id;
+        request.rejectionReason = reason;
+        request.availabilityDate = availabilityUnknown ? '' : availabilityDate;
+        request.availabilityUnknown = availabilityUnknown;
+        const availabilityText = availabilityUnknown
+          ? 'The availability date is currently unknown.'
+          : availabilityDate ? `Estimated availability: ${moneyDate(availabilityDate)}.` : 'No estimated availability date was provided.';
+        notify(request.borrowerId, `Your approved request #${request.number} was changed to rejected: ${reason} ${availabilityText}`);
+        log('request_reconsidered', `Request #${request.number} changed from approved to rejected: ${reason}`);
+        flash('Approved request changed to rejected.');
       } else if (action === 'assign') {
         if (user.role !== 'admin') throw new Error('Administrator access only.');
         const request = state.requests.find((item) => item.id === data.get('request_id'));
@@ -1250,6 +1268,154 @@
     URL.revokeObjectURL(url);
   }
 
+  function pdfAscii(value) {
+    return String(value ?? '')
+      .replace(/[‘’]/g, "'")
+      .replace(/[“”]/g, '"')
+      .replace(/[–—]/g, '-')
+      .replace(/[^\x20-\x7E]/g, '?');
+  }
+
+  function pdfEscape(value) {
+    return pdfAscii(value).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+  }
+
+  function wrapPdfText(value, limit) {
+    const words = pdfAscii(value).split(/\s+/).filter(Boolean);
+    const lines = [];
+    let line = '';
+    words.forEach((word) => {
+      if (!line) line = word;
+      else if (`${line} ${word}`.length <= limit) line += ` ${word}`;
+      else {
+        lines.push(line);
+        line = word;
+      }
+    });
+    if (line) lines.push(line);
+    return lines.length ? lines : [''];
+  }
+
+  function createPdf(lines) {
+    const commands = ['BT', '/F1 10 Tf', '50 790 Td', '12 TL'];
+    let first = true;
+    lines.forEach((line) => {
+      const size = line.size || 10;
+      const font = line.bold ? 'F2' : 'F1';
+      if (!first) commands.push('T*');
+      commands.push(`/${font} ${size} Tf`);
+      commands.push(`(${pdfEscape(line.text || '')}) Tj`);
+      first = false;
+    });
+    commands.push('ET');
+    const stream = commands.join('\n');
+    const objects = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 6 0 R >> >> /Contents 5 0 R >>',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>'
+    ];
+    let pdf = '%PDF-1.4\n';
+    const offsets = [0];
+    objects.forEach((object, index) => {
+      offsets.push(pdf.length);
+      pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    });
+    const xrefOffset = pdf.length;
+    pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+    offsets.slice(1).forEach((offset) => {
+      pdf += `${String(offset).padStart(10, '0')} 00000 n \n`;
+    });
+    pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+    return pdf;
+  }
+
+  function requestDocumentLines(request, documentType) {
+    const borrower = state.users.find((item) => item.id === request.borrowerId);
+    const items = request.items.map((entry, index) => {
+      const item = equipmentById(entry.equipmentId);
+      const office = officeById(item?.officeId);
+      const officer = office?.inChargeId ? fullName(office.inChargeId) : 'Unassigned';
+      return { index: index + 1, item, office, officer, quantity: entry.quantity };
+    });
+    if (documentType === 'receipt') {
+      const lines = [
+        { text: 'ZAMBOANGA PENINSULA POLYTECHNIC STATE UNIVERSITY', size: 15, bold: true },
+        { text: 'College of Information and Computer Sciences', size: 11, bold: true },
+        { text: 'EQUIPMENT BORROW REQUEST RECEIPT', size: 15, bold: true },
+        { text: 'Proof of Borrow Request - Present this slip when claiming equipment', size: 9 },
+        { text: `Control No.: REQ-${String(request.number).padStart(4, '0')}` },
+        { text: `Borrower: ${borrower?.name || 'Unknown borrower'}`, bold: true },
+        { text: 'EQUIPMENT REQUESTED', size: 11, bold: true },
+        { text: 'No.  Equipment / Description             Code        Office        Officer in Charge' }
+      ];
+      items.forEach(({ index, item, office, officer, quantity }) => {
+        lines.push({ text: `${index}. ${item?.name || 'Removed equipment'} (x${quantity}) | ${item?.code || '-'} | ${office?.name || '-'} | ${officer}` });
+      });
+      lines.push(
+        { text: 'SCHEDULE', size: 11, bold: true },
+        { text: `Date of Claim: ${moneyDate(request.borrowDate)}     Date of Return: ${moneyDate(request.returnDate)}` },
+        { text: 'APPROVAL', size: 11, bold: true },
+        { text: `Borrower Signature: ____________________   Officer in Charge: ____________________` },
+        { text: 'NOTES', size: 11, bold: true },
+        { text: '1. This receipt proves that a request was filed. It is not a guarantee of release.' },
+        { text: '2. Present this receipt and a valid school ID to the Officer in Charge.' },
+        { text: '3. Sign the Equipment Borrower Liability Agreement before release.' },
+        { text: '4. Return the equipment on or before the date stated above.' }
+      );
+      return lines;
+    }
+
+    const terms = [
+      'The Borrower acknowledges receipt of the equipment listed above, in the stated quantity, in good working condition, and agrees to use it only for official or academic purposes and only within the purpose stated at the time of borrowing.',
+      'The Borrower shall take full responsibility for the equipment from the date of claim until it is returned to and accepted by the Officer in Charge.',
+      'In case of loss, theft, damage, or malfunction caused by misuse, negligence, or failure to exercise due care, the Borrower shall repair or replace the equipment or pay its full replacement or repair cost.',
+      'The Borrower shall report any loss, damage, or defect to the Officer in Charge immediately and within twenty-four hours of discovery.',
+      'The equipment shall not be lent, transferred, or sub-leased to another person, nor taken outside the campus without written permission.',
+      'The Borrower shall return the equipment with all accessories by the date stated below.',
+      'The Borrower shall not open, alter, repair, modify, or install unauthorized software without approval.',
+      'The Borrower holds the University and College free from claims arising from the Borrower\'s use of the equipment.'
+    ];
+    const lines = [
+      { text: 'ZAMBOANGA PENINSULA POLYTECHNIC STATE UNIVERSITY', size: 15, bold: true },
+      { text: 'College of Information and Computer Sciences', size: 11, bold: true },
+      { text: 'EQUIPMENT BORROWER LIABILITY AGREEMENT', size: 15, bold: true },
+      { text: `Control No.: REQ-${String(request.number).padStart(4, '0')}` },
+      { text: 'EQUIPMENT BORROWED', size: 11, bold: true },
+      { text: 'Equipment / Code / Quantity / Office / Officer in Charge' }
+    ];
+    items.forEach(({ item, office, officer, quantity }) => {
+      lines.push({ text: `${item?.name || 'Removed equipment'} / ${item?.code || '-'} / ${quantity} / ${office?.name || '-'} / ${officer}` });
+    });
+    lines.push({ text: 'TERMS AND CONDITIONS', size: 11, bold: true });
+    terms.forEach((term, index) => {
+      wrapPdfText(`${index + 1}. ${term}`, 86).forEach((text) => lines.push({ text, size: 9 }));
+    });
+    lines.push(
+      { text: 'BORROWER', size: 11, bold: true },
+      { text: `Full Name: ${borrower?.name || 'Unknown borrower'}` },
+      { text: 'Signature: ______________________________' },
+      { text: `Date of Claim: ${moneyDate(request.borrowDate)}     Date of Return: ${moneyDate(request.returnDate)}` }
+    );
+    return lines;
+  }
+
+  function downloadRequestDocument(requestId, documentType) {
+    const request = state.requests.find((item) => item.id === requestId);
+    if (!request || request.status !== 'Approved') throw new Error('Documents are available only for approved requests.');
+    const isReceipt = documentType === 'receipt';
+    const pdf = createPdf(requestDocumentLines(request, documentType));
+    const blob = new Blob([pdf], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `CICS_${isReceipt ? 'Borrow_Request_Receipt' : 'Borrower_Liability_Agreement'}_REQ-${String(request.number).padStart(4, '0')}.pdf`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   app.addEventListener('submit', (event) => {
     const form = event.target.closest('form[data-action]');
     if (form) handleSubmit(form, event);
@@ -1281,6 +1447,13 @@
       document.querySelector('.equipment-modal')?.focus();
     } else if (action === 'close-equipment' || (target.classList.contains('equipment-modal-backdrop') && event.target === target)) {
       closeEquipmentDetails();
+    } else if (action === 'download-document') {
+      try {
+        downloadRequestDocument(target.dataset.requestId, target.dataset.document);
+      } catch (error) {
+        flash(error.message || 'The document could not be generated.', 'error');
+        render();
+      }
     } else if (action === 'edit-equipment') {
       if (user?.role !== 'admin') return;
       equipmentFilter.editId = target.dataset.id;
