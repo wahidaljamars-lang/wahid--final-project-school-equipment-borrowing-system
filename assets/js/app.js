@@ -118,6 +118,29 @@
       if (!saved) return createInitialState();
       const parsed = JSON.parse(saved);
       const fresh = createInitialState();
+      const usedApprovedInvoices = new Set();
+      const highestRequestNumber = Array.isArray(parsed.requests)
+        ? parsed.requests.reduce((highest, request) => Math.max(highest, Number(request.number) || 0), 0)
+        : 0;
+      const migratedRequests = Array.isArray(parsed.requests) ? parsed.requests.map((request) => {
+        const migrated = { ...request };
+        if (migrated.status === 'Approved') {
+          migrated.approvedAt = migrated.approvedAt || migrated.createdAt;
+          const existingInvoice = migrated.invoiceNumber;
+          const validExistingInvoice = /^CICS-\d{4}-\d{5,}$/.test(existingInvoice || '');
+          if (!validExistingInvoice || usedApprovedInvoices.has(existingInvoice)) {
+            migrated.invoiceNumber = requestInvoiceNumber(
+              migrated,
+              [...usedApprovedInvoices].map((invoiceNumber) => ({ invoiceNumber }))
+            );
+          }
+          usedApprovedInvoices.add(migrated.invoiceNumber);
+        } else {
+          delete migrated.invoiceNumber;
+          delete migrated.approvedAt;
+        }
+        return migrated;
+      }) : [];
       return {
         ...fresh,
         ...parsed,
@@ -146,23 +169,13 @@
           };
         }) : fresh.equipment,
         categories: Array.isArray(parsed.categories) ? parsed.categories : fresh.categories,
-        requests: Array.isArray(parsed.requests) ? parsed.requests.map((request) => {
-          const migrated = { ...request };
-          if (migrated.status === 'Approved' && !migrated.invoiceNumber) {
-            migrated.approvedAt = migrated.approvedAt || migrated.createdAt;
-            migrated.invoiceNumber = requestInvoiceNumber(migrated);
-          }
-          if (migrated.status !== 'Approved') {
-            delete migrated.invoiceNumber;
-            delete migrated.approvedAt;
-          }
-          return migrated;
-        }) : [],
+        requests: migratedRequests,
         transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
         notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
         activities: Array.isArray(parsed.activities) ? parsed.activities : [],
         printerAppointments: Array.isArray(parsed.printerAppointments) ? parsed.printerAppointments : [],
-        damageReports: Array.isArray(parsed.damageReports) ? parsed.damageReports : []
+        damageReports: Array.isArray(parsed.damageReports) ? parsed.damageReports : [],
+        nextRequest: Math.max(Number(parsed.nextRequest) || 1, highestRequestNumber + 1)
       };
     } catch (error) {
       console.error('Unable to load CICS equipment data from LocalStorage.', error);
@@ -332,9 +345,17 @@
     return `<span class="badge ${tone}">${encode(status)}</span>`;
   }
 
-  function requestInvoiceNumber(request) {
+  function requestInvoiceNumber(request, requests = state?.requests || []) {
     const year = new Date(request.approvedAt || request.createdAt).getFullYear();
-    return `CICS-${year}-${String(request.number).padStart(5, '0')}`;
+    const prefix = `CICS-${year}-`;
+    const used = new Set(requests.map((item) => item.invoiceNumber).filter(Boolean));
+    const sequences = [...used]
+      .filter((invoice) => invoice.startsWith(prefix))
+      .map((invoice) => Number(invoice.slice(prefix.length)))
+      .filter(Number.isInteger);
+    let sequence = Math.max(request.number || 0, ...sequences, 0) + 1;
+    while (used.has(`${prefix}${String(sequence).padStart(5, '0')}`)) sequence += 1;
+    return `${prefix}${String(sequence).padStart(5, '0')}`;
   }
 
   function requestClaimGuide(request, user) {
