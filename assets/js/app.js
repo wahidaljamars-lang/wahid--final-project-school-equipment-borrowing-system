@@ -3,6 +3,7 @@
 
   const STORAGE_KEY = 'cics-equipment-desk-v1';
   const conditions = ['Good', 'Damaged', 'Missing', 'Maintenance'];
+  const returnConditions = conditions.filter((condition) => condition !== 'Missing');
   const defaultCategories = [
     'Computer Equipment',
     'Networking Equipment',
@@ -10,6 +11,18 @@
     'Peripheral Devices',
     'Other Laboratory Equipment'
   ];
+  const defaultOffices = [
+    { id: 'comlab', name: 'Computer Laboratory (ComLab)' },
+    { id: 'networking-lab', name: 'Networking Laboratory' },
+    { id: 'cics-general', name: 'CICS General Laboratory' }
+  ];
+  const defaultOfficeByCategory = {
+    'Computer Equipment': 'comlab',
+    'Networking Equipment': 'networking-lab',
+    'Presentation Equipment': 'cics-general',
+    'Peripheral Devices': 'cics-general',
+    'Other Laboratory Equipment': 'cics-general'
+  };
   const sampleEquipment = [
     ['CICS-CE-001', 'Desktop Computer', 'Computer Equipment', 'Desktop workstation for laboratory activities.', 12, 'Good', '🖥️'],
     ['CICS-CE-002', 'Laptop Computer', 'Computer Equipment', 'Portable computer for academic presentations and activities.', 8, 'Good', '💻'],
@@ -60,19 +73,35 @@
     'CICS-PD-004': { path: 'assets/images/cics-pd-004.jpg', credit: 'Wikimedia Commons', source: 'https://commons.wikimedia.org/wiki/File:DPA_dfacto_Vocal_wired_first_edition.jpg' },
     'CICS-PD-005': { path: 'assets/images/cics-pd-005.jpg', credit: 'Wikimedia Commons', source: 'https://commons.wikimedia.org/wiki/File:Xbox360_Wired_Headset.png' },
     'CICS-OL-001': { path: 'assets/images/cics-ol-001.jpg', credit: 'Wikimedia Commons', source: 'https://commons.wikimedia.org/wiki/File:Faratel_6KW_voltage_stabilizer_trans_IO.jpg' },
-    'CICS-OL-002': { path: 'assets/images/cics-ol-002.jpg', credit: 'Wikimedia Commons', source: 'https://commons.wikimedia.org/wiki/File:Spike_buster-Spike_suppressor-electric-wire-_extension-cord.jpg' }
+    'CICS-OL-002': { path: 'assets/images/cics-ol-002.jpg', credit: 'Wikimedia Commons', source: 'https://commons.wikimedia.org/wiki/File:Spike_buster-Spike_suppressor-electric-wire-_extension-cord.jpg' },
+    'CICS-OL-003': { path: 'assets/images/laboratory-equipment-kit.png', credit: 'Provided project asset', source: '' }
   };
 
   let state;
   let notice = null;
+  let lastReminderDate = '';
   let equipmentFilter = { search: '', category: 'all', availability: 'all' };
+  let requestFilter = { status: 'all' };
+  let transactionFilter = { search: '', status: 'all', dateField: 'submitted', date: '', sort: 'newest' };
   let selectedAccountId = '';
   let selectedEquipmentId = '';
+  let pendingRequestEquipmentId = '';
+  let selectedTicketId = '';
+  let selectedAgreementId = '';
+  let selectedLiabilityId = '';
+  let selectedDamageId = '';
+  let selectedNotificationId = '';
+  let signOutConfirmOpen = false;
 
   const app = document.getElementById('app');
   const nowDate = () => {
     const date = new Date();
     return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  };
+  const dateOffset = (value, days) => {
+    const date = new Date(`${value}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
   };
   const isValidDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value)
     && !Number.isNaN(new Date(`${value}T00:00:00Z`).getTime())
@@ -83,16 +112,23 @@
   })[char]);
   const encode = (value) => escapeHtml(value);
   const moneyDate = (date) => date ? new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '—';
+  const daysUntil = (date) => Math.round((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${nowDate()}T00:00:00Z`)) / 86400000);
+  const returnCountdown = (date) => {
+    const days = daysUntil(date);
+    return days < 0 ? `Overdue by ${Math.abs(days)} day${Math.abs(days) === 1 ? '' : 's'}`
+      : days === 0 ? 'Due today' : days === 1 ? 'Due tomorrow' : `${days} days remaining`;
+  };
   const fullName = (userId) => state.users.find((user) => user.id === userId)?.name || 'Unknown user';
   const equipmentById = (id) => state.equipment.find((item) => item.id === id);
   const currentUser = () => state.users.find((user) => user.id === state.session) || null;
-  const roleLabel = (role) => ({ admin: 'Administrator', staff: 'Authorized personnel', borrower: 'Student / faculty borrower' })[role] || role;
+  const roleLabel = (role) => ({ admin: 'System administrator', staff: 'Office administrator', borrower: 'Student / faculty borrower' })[role] || role;
   const isStaff = (user) => user && ['admin', 'staff'].includes(user.role);
 
   function createInitialState() {
-    const categories = defaultCategories.map((name) => ({ id: uid('cat'), name }));
+    const categories = defaultCategories.map((name) => ({ id: uid('cat'), name, officeId: defaultOfficeByCategory[name] }));
     return {
       users: [],
+      offices: defaultOffices,
       equipment: sampleEquipment.map(([code, name, category, description, quantity, condition, icon]) => ({
         id: uid('eq'), code, name, category, description, quantity, available: condition === 'Good' ? quantity : 0, borrowed: 0,
         condition, image: seedEquipmentImages[code]?.path || '', imageSource: seedEquipmentImages[code]?.source || '',
@@ -118,6 +154,7 @@
         ...fresh,
         ...parsed,
         users: Array.isArray(parsed.users) ? parsed.users : [],
+        offices: Array.isArray(parsed.offices) && parsed.offices.length ? parsed.offices : fresh.offices,
         equipment: Array.isArray(parsed.equipment) ? parsed.equipment.map((item) => {
           const seededImage = seedEquipmentImages[item.code];
           const legacySeedPath = `assets/images/${String(item.code).toLowerCase()}.jpg`;
@@ -135,7 +172,9 @@
             borrowed: Number.isInteger(item.borrowed) ? item.borrowed : Math.max(0, item.quantity - item.available)
           };
         }) : fresh.equipment,
-        categories: Array.isArray(parsed.categories) ? parsed.categories : fresh.categories,
+        categories: Array.isArray(parsed.categories)
+          ? parsed.categories.map((category) => ({ ...category, officeId: category.officeId || defaultOfficeByCategory[category.name] || 'cics-general' }))
+          : fresh.categories,
         requests: Array.isArray(parsed.requests) ? parsed.requests : [],
         transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
         notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
@@ -145,6 +184,44 @@
       console.error('Unable to load CICS equipment data from LocalStorage.', error);
       throw new Error('Saved system data could not be read. Clear this site’s LocalStorage to start again.');
     }
+  }
+
+  function officeName(officeId) {
+    return state.offices.find((office) => office.id === officeId)?.name || 'Unassigned office';
+  }
+
+  function categoryOfficeId(categoryName) {
+    const category = state.categories.find((item) => item.name === categoryName);
+    return category?.officeId || defaultOfficeByCategory[categoryName] || 'cics-general';
+  }
+
+  function equipmentOfficeId(item) {
+    return item?.officeId || categoryOfficeId(item?.category || '');
+  }
+
+  function requestOfficeId(request) {
+    if (request?.officeId && state.offices.some((office) => office.id === request.officeId)) return request.officeId;
+    const offices = [...new Set((request?.items || []).map((entry) => equipmentOfficeId(equipmentById(entry.equipmentId))).filter(Boolean))];
+    return offices.length === 1 ? offices[0] : '';
+  }
+
+  function staffOfficeId(user) {
+    if (user?.officeId && state.offices.some((office) => office.id === user.officeId)) return user.officeId;
+    const legacyRequest = state.requests.find((request) => request.assignedTo === user?.id);
+    return requestOfficeId(legacyRequest) || 'cics-general';
+  }
+
+  function canManageRequest(user, request) {
+    if (user?.role === 'admin') return true;
+    if (user?.role !== 'staff' || !request) return false;
+    const officeId = requestOfficeId(request);
+    return officeId ? officeId === staffOfficeId(user) : request.assignedTo === user.id;
+  }
+
+  function canManageEquipment(user, item, categoryName = '') {
+    if (user?.role === 'admin') return true;
+    if (user?.role !== 'staff') return false;
+    return (item ? equipmentOfficeId(item) : categoryOfficeId(categoryName)) === staffOfficeId(user);
   }
 
   function saveState() {
@@ -211,9 +288,41 @@
     state.activities = state.activities.slice(0, 250);
   }
 
-  function notify(userId, message) {
+  function notify(userId, message, context = {}) {
     if (!userId) return;
-    state.notifications.unshift({ id: uid('note'), userId, message, read: false, at: new Date().toISOString() });
+    if (context.sourceKey && state.notifications.some((item) => item.userId === userId && item.sourceKey === context.sourceKey)) return;
+    state.notifications.unshift({
+      id: uid('note'), userId, message, requestId: context.requestId || '',
+      sourceKey: context.sourceKey || '', read: false, at: new Date().toISOString()
+    });
+  }
+
+  function notifyRequestTeam(request, message, sourceKey = '') {
+    const officeId = requestOfficeId(request);
+    state.users.filter((user) => user.active
+      && (user.role === 'admin' || (user.role === 'staff' && staffOfficeId(user) === officeId)))
+      .forEach((user) => notify(user.id, message, { requestId: request.id, sourceKey: sourceKey ? `${sourceKey}:${user.id}` : '' }));
+  }
+
+  function ensureReturnReminders() {
+    let changed = false;
+    state.transactions.filter((transaction) => transaction.status === 'Borrowed').forEach((transaction) => {
+      const days = daysUntil(transaction.returnDate);
+      if (days > 3) return;
+      const request = state.requests.find((item) => item.id === transaction.requestId);
+      if (!request) return;
+      const borrower = state.users.find((item) => item.id === request.borrowerId);
+      const equipment = request.items.map((entry) => `${equipmentById(entry.equipmentId)?.name || 'Equipment'} × ${entry.quantity}`).join(', ');
+      const returnStatus = days < 0 ? `Overdue by ${Math.abs(days)} day(s)` : days === 0 ? 'Due today' : `Due in ${days} day(s)`;
+      const message = `Request #${request.number} for ${borrower?.name || 'the borrower'}: ${equipment}. ${returnStatus}; return date ${moneyDate(transaction.returnDate)}.`;
+      const key = `return-reminder:${transaction.id}:${transaction.returnDate}:${nowDate()}`;
+      const before = state.notifications.length;
+      notify(request.borrowerId, message, { requestId: request.id, sourceKey: `${key}:${request.borrowerId}` });
+      notifyRequestTeam(request, message, key);
+      changed = changed || state.notifications.length !== before;
+    });
+    if (changed) saveState();
+    return changed;
   }
 
   function flash(message, type = 'success') {
@@ -251,6 +360,13 @@
         changed = true;
       }
     }
+    if (!account && role === 'borrower') {
+      account = state.users.find((user) => user.email.toLowerCase() === 'borrower@test.local' && user.role === 'borrower');
+      if (account) {
+        account.email = email;
+        changed = true;
+      }
+    }
     if (!account) {
       account = {
         id: uid('user'), email, name, institutionalId, affiliation, role, accountType: role === 'borrower' ? 'Student' : 'Administrator',
@@ -281,7 +397,7 @@
       role: 'admin', institutionalId: 'DEMO-ADMIN', affiliation: 'CICS', verified: true
     });
     const borrowerChanged = await ensureDemoAccount({
-      email: 'borrower@test.local', password: 'borrowerpass123', name: 'CICS Test Borrower',
+      email: 'borrower@test.com', password: 'borrower123', name: 'CICS Test Borrower',
       role: 'borrower', institutionalId: 'DEMO-BORROWER', affiliation: 'BSIT', verified: true
     });
     return adminChanged || borrowerChanged;
@@ -299,9 +415,9 @@
 
   function badge(status) {
     const key = String(status).toLowerCase();
-    const tone = ['approved', 'returned', 'good', 'available', 'active'].includes(key) ? 'green'
-      : ['pending', 'borrowed', 'maintenance'].includes(key) ? 'amber'
-        : ['rejected', 'damaged', 'missing', 'overdue', 'unavailable', 'inactive'].includes(key) ? 'red' : 'muted';
+    const tone = ['approved', 'returned', 'good', 'available', 'active', 'completed', 'reviewed'].includes(key) ? 'green'
+      : key.includes('pending') || ['borrowed', 'maintenance', 'active borrowing'].includes(key) ? 'amber'
+        : ['rejected', 'cancelled', 'damaged', 'damage reported', 'missing', 'lost', 'overdue', 'unavailable', 'inactive'].includes(key) ? 'red' : 'muted';
     return `<span class="badge ${tone}">${encode(status)}</span>`;
   }
 
@@ -312,27 +428,480 @@
     }).join('');
   }
 
+  function requestModificationForms(request, transaction, user) {
+    const changes = request.modificationRequests || [];
+    const pending = changes.some((change) => change.status === 'Pending');
+    const history = changes.length
+      ? `<div class="modification-history">${changes.map((change) => `<p><b>${encode(change.type)} ${encode(change.status.toLowerCase())}</b>${change.reason ? ` · ${encode(change.reason)}` : ''}${change.reviewReason ? ` · Review: ${encode(change.reviewReason)}` : ''}</p>`).join('')}</div>`
+      : '';
+    if (user.role === 'borrower') {
+      if (pending) return `<section class="modification-panel">${history}<p class="request-sub">A change request is waiting for office review.</p></section>`;
+      const cancelAndReschedule = request.status === 'Approved' && !transaction;
+      const canExtend = transaction?.status === 'Borrowed';
+      if (!cancelAndReschedule && !canExtend) return history ? `<section class="modification-panel">${history}</section>` : '';
+      return `<details class="modification-panel"><summary>Manage this transaction</summary>${history}
+        ${cancelAndReschedule ? `<form data-action="modify-request" class="form-stack modification-form"><input type="hidden" name="request_id" value="${encode(request.id)}"><input type="hidden" name="type" value="Cancellation">
+          <label>Cancellation reason<textarea name="reason" rows="2" maxlength="500" required></textarea></label><button class="button danger-outline">Request cancellation</button></form>
+          <form data-action="modify-request" class="form-stack modification-form"><input type="hidden" name="request_id" value="${encode(request.id)}"><input type="hidden" name="type" value="Rescheduling">
+          <div class="form-grid"><label>New pickup date<input type="date" name="borrowDate" min="${nowDate()}" value="${request.borrowDate}" required></label><label>New expected return<input type="date" name="returnDate" min="${nowDate()}" value="${request.returnDate}" required></label></div>
+          <label>Reason<textarea name="reason" rows="2" maxlength="500" required></textarea></label><button class="button secondary">Request rescheduling</button></form>` : ''}
+        ${canExtend ? `<form data-action="modify-request" class="form-stack modification-form"><input type="hidden" name="request_id" value="${encode(request.id)}"><input type="hidden" name="type" value="Extension">
+          <label>Proposed return date<input type="date" name="returnDate" min="${request.returnDate}" value="${dateOffset(request.returnDate, 1)}" required></label>
+          <label>Reason for extension<textarea name="reason" rows="2" maxlength="500" required></textarea></label><button class="button secondary">Request extension</button></form>` : ''}
+      </details>`;
+    }
+    if (!isStaff(user) || !canManageRequest(user, request)) return '';
+    const auditHistory = request.auditHistory || [];
+    const auditMarkup = auditHistory.length ? `<div class="audit-history"><b>Administrator change history</b>${auditHistory.map((entry) => `<p>${new Date(entry.at).toLocaleString()} · ${encode(fullName(entry.actorId))}: ${encode(entry.changes.join('; '))}${entry.reason ? ` · ${encode(entry.reason)}` : ''}</p>`).join('')}</div>` : '';
+    if (!pending) return auditMarkup;
+    return `<section class="modification-panel"><h4>Pending student changes</h4>${changes.filter((change) => change.status === 'Pending').map((change) => `<article class="modification-review"><p><b>${encode(change.type)} request</b> · Submitted ${new Date(change.requestedAt).toLocaleString()}</p>
+      ${change.toBorrowDate ? `<p>Pickup: ${moneyDate(change.fromBorrowDate)} → ${moneyDate(change.toBorrowDate)}</p>` : ''}
+      ${change.toReturnDate ? `<p>Return: ${moneyDate(change.fromReturnDate)} → ${moneyDate(change.toReturnDate)}</p>` : ''}
+      <p>${encode(change.reason)}</p><form data-action="review-modification" class="form-stack review-form"><input type="hidden" name="request_id" value="${encode(request.id)}"><input type="hidden" name="change_id" value="${encode(change.id)}"><input name="reviewReason" placeholder="Reason if rejecting" aria-label="Reason if rejecting this change"><button class="button small primary" name="decision" value="Approved">Approve</button><button class="button small danger-outline" name="decision" value="Rejected">Reject</button></form>
+    </article>`).join('')}${history}${auditMarkup}</section>`;
+  }
+
+  function damageReportWorkflow(request, transaction, user) {
+    const reports = request.damageReports || [];
+    const pending = reports.filter((report) => report.status === 'Pending');
+    const history = reports.length ? `<div class="damage-report-history">${reports.map((report) => {
+      const item = equipmentById(report.equipmentId);
+      return `<article><p><b>${encode(item?.name || 'Removed equipment')} × ${report.quantity}</b> · ${encode(report.status)}</p><p>${encode(report.description)}</p><small>Reported ${new Date(report.reportedAt).toLocaleString()}</small>${report.imageData ? `<img src="${encode(report.imageData)}" alt="Photo attached to damage report">` : ''}${report.reviewReason ? `<p>Administrator note: ${encode(report.reviewReason)}</p>` : ''}</article>`;
+    }).join('')}</div>` : '';
+    if (user.role === 'borrower' && transaction?.status === 'Borrowed' && request.borrowerId === user.id) {
+      const reportedByItem = new Map();
+      reports.forEach((report) => reportedByItem.set(report.equipmentId, (reportedByItem.get(report.equipmentId) || 0) + report.quantity));
+      const availableItems = request.items.filter((entry) => entry.quantity > (reportedByItem.get(entry.equipmentId) || 0));
+      return `<details class="modification-panel damage-report-panel"><summary>Report equipment damage</summary>${history}${availableItems.length ? `<form data-action="student-damage-report" class="form-stack modification-form">
+        <input type="hidden" name="request_id" value="${encode(request.id)}">
+        <label>Equipment<select name="equipmentId" required>${availableItems.map((entry) => `<option value="${encode(entry.equipmentId)}">${encode(equipmentById(entry.equipmentId)?.name || 'Removed equipment')} (up to ${entry.quantity - (reportedByItem.get(entry.equipmentId) || 0)})</option>`).join('')}</select></label>
+        <label>Quantity<input type="number" name="quantity" min="1" max="${Math.max(...availableItems.map((entry) => entry.quantity - (reportedByItem.get(entry.equipmentId) || 0)))}" value="1" required></label>
+        <label>Describe the damage<textarea name="description" rows="3" maxlength="1000" required></textarea></label>
+        <label>Supporting photo (optional)<input type="file" name="imageFile" accept="image/jpeg,image/png,image/webp"><small class="field-help">JPG, PNG, or WebP, up to 10 MB before compression.</small></label>
+        <button class="button secondary">Submit damage report</button></form>` : '<p class="request-sub">All requested item quantities already have a damage report.</p>'}</details>`;
+    }
+    if (!isStaff(user) || !canManageRequest(user, request) || !pending.length) return history ? `<section class="modification-panel">${history}</section>` : '';
+    return `<section class="modification-panel damage-report-panel"><h4>Student damage reports</h4>${pending.map((report) => `<article class="modification-review"><p><b>${encode(equipmentById(report.equipmentId)?.name || 'Removed equipment')} × ${report.quantity}</b> · Reported ${new Date(report.reportedAt).toLocaleString()}</p><p>${encode(report.description)}</p>${report.imageData ? `<img src="${encode(report.imageData)}" alt="Photo attached to damage report">` : ''}
+      <form data-action="review-damage-report" class="form-stack review-form"><input type="hidden" name="request_id" value="${encode(request.id)}"><input type="hidden" name="report_id" value="${encode(report.id)}"><input name="reviewReason" placeholder="Administrator note / reason" aria-label="Administrator note or rejection reason" maxlength="500"><button class="button small primary" name="decision" value="Reviewed">Mark reviewed</button><button class="button small danger-outline" name="decision" value="Rejected">Reject</button></form>
+    </article>`).join('')}${history}</section>`;
+  }
+
   function requestCard(request, user) {
     const transaction = state.transactions.find((item) => item.requestId === request.id);
+    const displayStatus = requestDisplayStatus(request, transaction);
     const assigned = request.assignedTo ? fullName(request.assignedTo) : 'Unassigned';
-    const mayReview = isStaff(user) && request.status === 'Pending' && (user.role === 'admin' || !request.assignedTo || request.assignedTo === user.id);
-    const mayRelease = isStaff(user) && request.status === 'Approved' && !transaction && (user.role === 'admin' || request.assignedTo === user.id);
+    const mayReview = isStaff(user) && request.status === 'Pending' && canManageRequest(user, request);
+    const mayRelease = isStaff(user) && request.status === 'Approved' && !transaction && canManageRequest(user, request);
+    const mayViewTicket = user.role === 'borrower' && request.borrowerId === user.id && ['Approved', 'Cancellation Pending', 'Rescheduling Pending', 'Extension Pending'].includes(request.status);
+    const maySaveAgreement = user.role === 'admin' && ['Approved', 'Cancellation Pending', 'Rescheduling Pending', 'Extension Pending'].includes(request.status);
+    const mayRemoveFromHistory = user.role === 'borrower' && request.borrowerId === user.id && transaction?.status === 'Returned';
     return `<article class="request-card">
       <div>
-        <div class="request-title"><div><span class="request-id">REQ-${String(request.number).padStart(4, '0')}</span><h3>${encode(fullName(request.borrowerId))}</h3></div>${badge(request.status)}</div>
+        <div class="request-title"><div><span class="request-id">REQ-${String(request.number).padStart(4, '0')}</span><h3>${encode(fullName(request.borrowerId))}</h3></div>${badge(displayStatus)}</div>
         <p class="request-sub">${encode(state.users.find((item) => item.id === request.borrowerId)?.email || '')} · Submitted ${new Date(request.createdAt).toLocaleDateString()}</p>
         <p class="request-purpose">${encode(request.purpose)}</p>
         <div class="request-items-inline">${requestItemsMarkup(request)}</div>
-        <div class="request-dates"><span>Borrow: <b>${moneyDate(request.borrowDate)}</b></span><span>Expected return: <b>${moneyDate(request.returnDate)}</b></span>${isStaff(user) ? `<span>Assigned: <b>${encode(assigned)}</b></span>` : ''}</div>
+        <div class="request-dates"><span>Pickup: <b>${moneyDate(request.borrowDate)}</b></span><span>Expected return: <b>${moneyDate(request.returnDate)}</b></span>${isStaff(user) ? `<span>Assigned: <b>${encode(assigned)}</b></span>` : ''}</div>
         ${request.rejectionReason ? `<p class="reject-reason">Reason: ${encode(request.rejectionReason)}</p>` : ''}
-        ${transaction ? `<p class="request-sub">Released ${new Date(transaction.releasedAt).toLocaleDateString()} · ${transaction.status === 'Returned' ? `Returned ${new Date(transaction.returnedAt).toLocaleDateString()} (${encode(transaction.condition)})` : 'Currently borrowed'}</p>` : ''}
+        ${transaction ? `<p class="request-sub">Released ${new Date(transaction.releasedAt).toLocaleDateString()} · ${transaction.status === 'Returned' ? `Returned ${new Date(transaction.returnedAt).toLocaleDateString()} (${encode(transaction.condition)})` : transaction.status === 'Lost' ? 'Closed · loss and liability recorded' : transaction.lostItems?.length ? 'Currently borrowed · loss and liability recorded for listed item(s)' : 'Currently borrowed'}</p>` : ''}
+        ${requestModificationForms(request, transaction, user)}
+        ${damageReportWorkflow(request, transaction, user)}
       </div>
-      ${mayReview || mayRelease ? `<div class="request-actions">
+      ${mayReview || mayRelease || mayViewTicket || maySaveAgreement || mayRemoveFromHistory ? `<div class="request-actions">
+        ${mayViewTicket ? `<button class="button small primary" data-action="view-ticket" data-id="${encode(request.id)}">View approval ticket</button>` : ''}
         ${mayReview ? `<form data-action="review" class="form-stack review-form"><input type="hidden" name="request_id" value="${encode(request.id)}"><input name="reason" placeholder="Reason if rejecting" aria-label="Rejection reason"><button class="button small primary" name="decision" value="Approved">Approve</button><button class="button small danger-outline" name="decision" value="Rejected">Reject</button></form>` : ''}
         ${mayRelease ? `<form data-action="release"><input type="hidden" name="request_id" value="${encode(request.id)}"><button class="button small primary">Record release</button></form>` : ''}
+        ${maySaveAgreement ? `<button class="button small secondary" data-action="save-agreement-image" data-id="${encode(request.id)}">Save agreement as image</button>` : ''}
+        ${mayRemoveFromHistory ? `<button class="button small secondary" data-action="remove-returned-request" data-id="${encode(request.id)}">Remove from my history</button>` : ''}
       </div>` : ''}
-      ${user.role === 'admin' && request.status === 'Pending' ? `<form data-action="assign" class="assign-form"><input type="hidden" name="request_id" value="${encode(request.id)}"><select name="staff_id" aria-label="Assign to staff"><option value="">Assign staff…</option>${state.users.filter((item) => item.role === 'staff' && item.active).map((staff) => `<option value="${encode(staff.id)}" ${request.assignedTo === staff.id ? 'selected' : ''}>${encode(staff.name)}</option>`).join('')}</select><button class="button small secondary">Save assignment</button></form>` : ''}
+      ${user.role === 'admin' && request.status === 'Pending' ? `<form data-action="assign" class="assign-form"><input type="hidden" name="request_id" value="${encode(request.id)}"><select name="staff_id" aria-label="Assign to office administrator"><option value="">Assign office admin…</option>${state.users.filter((item) => item.role === 'staff' && item.active && staffOfficeId(item) === requestOfficeId(request)).map((staff) => `<option value="${encode(staff.id)}" ${request.assignedTo === staff.id ? 'selected' : ''}>${encode(staff.name)}</option>`).join('')}</select><button class="button small secondary">Save assignment</button></form>` : ''}
     </article>`;
+  }
+
+  function approvalTicket(request, user) {
+    if (!request || !['Approved', 'Cancellation Pending', 'Rescheduling Pending', 'Extension Pending'].includes(request.status) || request.borrowerId !== user.id) return '';
+    const borrower = state.users.find((item) => item.id === request.borrowerId);
+    const approver = state.users.find((item) => item.id === request.reviewedBy);
+    const requestCode = `REQ-${String(request.number).padStart(4, '0')}`;
+    return `<div class="approval-ticket-backdrop" role="presentation"><article class="approval-ticket" role="dialog" aria-modal="true" aria-labelledby="ticket-title">
+      <header class="ticket-header"><div><span>CICS EQUIPMENT DESK</span><h2 id="ticket-title">BORROWING PROOF</h2><p>Approved equipment request ticket</p><b>${requestCode}</b></div><strong class="ticket-status">APPROVED</strong></header>
+      <div class="ticket-body">
+        <div class="ticket-info-grid"><div><small>BORROWER</small><b>${encode(borrower?.name || 'Unknown borrower')}</b></div><div><small>STUDENT ID</small><b>${encode(borrower?.institutionalId || '—')}</b></div><div><small>COLLEGE / DEPARTMENT</small><b>${encode(borrower?.affiliation || 'CICS')}</b></div><div><small>ASSIGNED OFFICE</small><b>${encode(officeName(requestOfficeId(request)))}</b></div></div>
+        <section class="ticket-equipment"><h3>EQUIPMENT</h3>${request.items.map((entry) => {
+          const item = equipmentById(entry.equipmentId);
+          return `<div><span>${encode(item?.name || 'Removed equipment')} · ${encode(item?.code || '')}</span><b>× ${entry.quantity}</b></div>`;
+        }).join('')}</section>
+        <div class="ticket-dates"><div><small>PICKUP / BORROW DATE</small><b>${moneyDate(request.borrowDate)}</b></div><div><small>EXPECTED RETURN DATE</small><b>${moneyDate(request.returnDate)}</b></div></div>
+        <section class="ticket-purpose"><h3>PURPOSE OF BORROWING</h3><p>${encode(request.purpose)}</p></section>
+        <section class="ticket-approval"><h3>APPROVAL</h3><p><small>APPROVED BY</small><b>${encode(approver?.name || 'CICS Administrator')}</b></p><p><small>APPROVAL DATE</small><b>${request.reviewedAt ? new Date(request.reviewedAt).toLocaleString() : '—'}</b></p></section>
+        <footer class="ticket-footnote"><p>Show this approved ticket to the assigned office when collecting equipment.</p><small>Generated ${new Date().toLocaleString()} · CICS Equipment Desk</small></footer>
+        <footer class="ticket-actions"><button class="button secondary" data-action="close-ticket">Close</button><button class="button primary" data-action="save-ticket-image">Save as image</button></footer>
+      </div>
+    </article></div>`;
+  }
+
+  function borrowingAgreement(request, user) {
+    const approvedStatuses = ['Approved', 'Cancellation Pending', 'Rescheduling Pending', 'Extension Pending'];
+    const canView = user?.role === 'admin';
+    if (!request || !approvedStatuses.includes(request.status) || !canView) return '';
+    const borrower = state.users.find((item) => item.id === request.borrowerId);
+    const approver = state.users.find((item) => item.id === request.reviewedBy);
+    const requestCode = `CICS-REQ-${String(request.number).padStart(4, '0')}`;
+    return `<div class="approval-ticket-backdrop agreement-document-backdrop" role="presentation"><article class="borrowing-agreement-document agreement-document" role="dialog" aria-modal="true" aria-labelledby="agreement-title" tabindex="-1">
+      <div class="agreement-document-actions"><button class="button secondary" data-action="close-agreement">Close</button><button class="button primary" data-action="save-agreement-image">Save as image</button></div>
+      <h1 id="agreement-title">CICS Equipment Borrowing Agreement</h1>
+      <p class="agreement-request-id"><b>Borrowing Request ID:</b> ${requestCode}</p>
+      <div class="agreement-meta">
+        <p><b>Student:</b> ${encode(borrower?.name || 'Unknown borrower')}</p>
+        <p><b>Student ID:</b> ${encode(borrower?.institutionalId || '—')}</p>
+        <p><b>College / department:</b> ${encode(borrower?.affiliation || 'CICS')}</p>
+        <p><b>Assigned office:</b> ${encode(officeName(requestOfficeId(request)))}</p>
+        <p><b>Approved borrowing date:</b> ${moneyDate(request.borrowDate)}</p>
+        <p><b>Expected return date:</b> ${moneyDate(request.returnDate)}</p>
+      </div>
+      <div class="table-wrap agreement-equipment-wrap"><table class="agreement-equipment"><thead><tr><th>Equipment</th><th>Quantity</th><th>Asset ID</th></tr></thead><tbody>${request.items.map((entry) => {
+          const item = equipmentById(entry.equipmentId);
+          return `<tr><td>${encode(item?.name || 'Removed equipment')}</td><td>${entry.quantity}</td><td>${encode(item?.code || '—')}</td></tr>`;
+        }).join('')}</tbody></table></div>
+      <h2 class="agreement-section-title">Purpose</h2><p class="agreement-purpose">${encode(request.purpose)}</p>
+      <section class="agreement-terms"><h2>Liability agreement</h2><p>I accept responsibility for the equipment listed above from release until its return is inspected by the assigned office. I agree to return every item by the stated deadline in the condition received, except for ordinary wear. I will promptly report loss or damage and understand that applicable institutional policies may make me responsible for repair or replacement costs.</p><p><b>Student acknowledgment:</b> I have read and agree to these terms.</p></section>
+      <div class="agreement-meta agreement-approval"><p><b>Approved by:</b> ${encode(approver?.name || 'CICS Administrator')}</p><p><b>Approval date:</b> ${request.reviewedAt ? new Date(request.reviewedAt).toLocaleString() : '—'}</p></div>
+      <div class="agreement-signatures"><div>Student signature / date</div><div>Office administrator signature / date</div></div>
+      <p class="agreement-generated">Generated by CICS Equipment Desk · ${new Date().toLocaleString()}</p>
+    </article></div>`;
+  }
+
+  function downloadPngCanvas(canvas, filename, documentName) {
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        flash(`The ${documentName.toLowerCase()} image could not be downloaded. Try saving again.`, 'error');
+        render();
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      flash(`${documentName} image downloaded.`);
+      render();
+    }, 'image/png');
+  }
+
+  function saveApprovalTicketImage(request) {
+    const width = 1200;
+    const scale = 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = width * scale;
+    canvas.height = 3200 * scale;
+    const context = canvas.getContext('2d');
+    if (!context) {
+      flash('Your browser could not create the ticket image.', 'error');
+      render();
+      return;
+    }
+    context.scale(scale, scale);
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, width, canvas.height / scale);
+
+    const padding = 72;
+    const contentWidth = width - padding * 2;
+    const wrapText = (text, font, maxWidth) => {
+      context.font = font;
+      const words = String(text || '—').split(/\s+/);
+      const lines = [];
+      let line = '';
+      words.forEach((word) => {
+        const candidate = line ? `${line} ${word}` : word;
+        if (line && context.measureText(candidate).width > maxWidth) {
+          lines.push(line);
+          line = word;
+        } else {
+          line = candidate;
+        }
+      });
+      if (line) lines.push(line);
+      return lines;
+    };
+    const drawParagraph = (text, x, y, maxWidth, font, color, lineHeight) => {
+      context.font = font;
+      context.fillStyle = color;
+      const lines = wrapText(text, font, maxWidth);
+      lines.forEach((line, index) => context.fillText(line, x, y + index * lineHeight));
+      return y + lines.length * lineHeight;
+    };
+    const drawHeading = (text, y) => {
+      context.font = '700 15px Arial, sans-serif';
+      context.fillStyle = '#70050f';
+      context.fillText(text.toUpperCase(), padding, y);
+      return y + 29;
+    };
+    const drawField = (label, value, x, y, fieldWidth) => {
+      context.font = '700 14px Arial, sans-serif';
+      context.fillStyle = '#9b8e86';
+      context.fillText(label.toUpperCase(), x, y);
+      return drawParagraph(value, x, y + 31, fieldWidth, '600 25px Arial, sans-serif', '#352c2d', 31);
+    };
+
+    context.fillStyle = '#70050f';
+    context.fillRect(0, 0, width, 278);
+    context.fillStyle = '#f0d48a';
+    context.fillRect(0, 274, width, 4);
+    context.font = '700 17px Arial, sans-serif';
+    context.fillStyle = '#f0d48a';
+    context.fillText('CICS EQUIPMENT DESK', padding, 58);
+    context.font = '700 48px Arial, sans-serif';
+    context.fillStyle = '#ffffff';
+    context.fillText('BORROWING PROOF', padding, 118);
+    context.font = '21px Arial, sans-serif';
+    context.fillStyle = '#f0dadd';
+    context.fillText('Approved equipment request ticket', padding, 157);
+    const requestCode = `REQ-${String(request.number).padStart(4, '0')}`;
+    context.font = '700 20px Arial, sans-serif';
+    context.fillStyle = '#f0d48a';
+    context.fillText(requestCode, padding, 218);
+    context.fillStyle = '#ffffff';
+    context.fillRect(width - padding - 188, 58, 188, 64);
+    context.font = '700 19px Arial, sans-serif';
+    context.fillStyle = '#70050f';
+    context.fillText('APPROVED', width - padding - 164, 98);
+
+    let y = 326;
+    const borrower = state.users.find((item) => item.id === request.borrowerId);
+    const approver = state.users.find((item) => item.id === request.reviewedBy);
+    [
+      ['Borrower', borrower?.name || 'Unknown borrower'],
+      ['Student ID', borrower?.institutionalId || '—'],
+      ['College / Department', borrower?.affiliation || 'CICS'],
+      ['Assigned Office', officeName(requestOfficeId(request))]
+    ].forEach(([label, value]) => {
+      y = drawField(label, value, padding, y, contentWidth) + 15;
+    });
+
+    y = drawHeading('Equipment', y);
+    (request.items || []).forEach((entry) => {
+      const item = equipmentById(entry.equipmentId);
+      const itemName = `${item?.name || 'Removed equipment'}${item?.code ? ` · ${item.code}` : ''}`;
+      const lines = wrapText(itemName, '21px Arial, sans-serif', contentWidth - 160);
+      context.font = '21px Arial, sans-serif';
+      context.fillStyle = '#352c2d';
+      lines.forEach((line, index) => context.fillText(line, padding, y + 30 + index * 28));
+      context.font = '700 21px Arial, sans-serif';
+      context.fillStyle = '#70050f';
+      context.textAlign = 'right';
+      context.fillText(`× ${entry.quantity}`, width - padding, y + 30);
+      context.textAlign = 'left';
+      y += Math.max(58, lines.length * 28 + 26);
+      context.strokeStyle = '#f0e9ea';
+      context.beginPath();
+      context.moveTo(padding, y);
+      context.lineTo(width - padding, y);
+      context.stroke();
+    });
+    y += 27;
+
+    context.fillStyle = '#fff9ee';
+    context.fillRect(padding - 18, y, contentWidth + 36, 138);
+    context.strokeStyle = '#f0d9b4';
+    context.strokeRect(padding - 18, y, contentWidth + 36, 138);
+    const columnGap = 48;
+    const columnWidth = (contentWidth - columnGap) / 2;
+    drawField('Pickup / Borrow date', moneyDate(request.borrowDate), padding, y + 39, columnWidth);
+    drawField('Expected return date', moneyDate(request.returnDate), padding + columnWidth + columnGap, y + 39, columnWidth);
+    y += 169;
+
+    y = drawHeading('Purpose of borrowing', y);
+    y = drawParagraph(request.purpose, padding, y, contentWidth, '21px Arial, sans-serif', '#554b4d', 29) + 30;
+    y = drawHeading('Approval', y);
+    y = drawField('Approved by', approver?.name || 'CICS Administrator', padding, y, contentWidth) + 10;
+    y = drawField('Approval date', request.reviewedAt ? new Date(request.reviewedAt).toLocaleString() : '—', padding, y, contentWidth) + 28;
+    context.strokeStyle = '#e7d8c8';
+    context.beginPath();
+    context.moveTo(padding, y);
+    context.lineTo(width - padding, y);
+    context.stroke();
+    y += 34;
+    y = drawParagraph('Show this approved ticket to the assigned office when collecting equipment.', padding, y, contentWidth, '16px Arial, sans-serif', '#756c67', 22) + 12;
+    context.font = '13px Arial, sans-serif';
+    context.fillStyle = '#9b8e86';
+    context.fillText(`Generated ${new Date().toLocaleString()} · CICS Equipment Desk`, padding, y);
+    const output = document.createElement('canvas');
+    output.width = canvas.width;
+    output.height = Math.ceil((y + 40) * scale);
+    const outputContext = output.getContext('2d');
+    if (!outputContext) {
+      flash('Your browser could not finish creating the ticket image.', 'error');
+      render();
+      return;
+    }
+    outputContext.drawImage(canvas, 0, 0, canvas.width, output.height, 0, 0, output.width, output.height);
+    downloadPngCanvas(output, `${requestCode}-ticket.png`, 'Ticket');
+  }
+
+  function saveBorrowingAgreementImage(request) {
+    const width = 1400;
+    const scale = 2;
+    const margin = 90;
+    const contentWidth = width - margin * 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = width * scale;
+    canvas.height = 6000 * scale;
+    const context = canvas.getContext('2d');
+    if (!context) {
+      flash('Your browser could not create the agreement image.', 'error');
+      render();
+      return;
+    }
+    context.scale(scale, scale);
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, width, canvas.height / scale);
+
+    const wrapText = (text, font, maxWidth) => {
+      context.font = font;
+      const lines = [];
+      let line = '';
+      String(text || '—').split(/\s+/).forEach((word) => {
+        const candidate = line ? `${line} ${word}` : word;
+        if (line && context.measureText(candidate).width > maxWidth) {
+          lines.push(line);
+          line = word;
+        } else {
+          line = candidate;
+        }
+      });
+      if (line) lines.push(line);
+      return lines;
+    };
+    const drawParagraph = (text, x, y, maxWidth, font, color, lineHeight) => {
+      context.font = font;
+      context.fillStyle = color;
+      const lines = wrapText(text, font, maxWidth);
+      lines.forEach((line, index) => context.fillText(line, x, y + index * lineHeight));
+      return y + lines.length * lineHeight;
+    };
+    const drawRule = (x, y, ruleWidth, color) => {
+      context.strokeStyle = color;
+      context.beginPath();
+      context.moveTo(x, y);
+      context.lineTo(x + ruleWidth, y);
+      context.stroke();
+    };
+    const borrower = state.users.find((item) => item.id === request.borrowerId);
+    const approver = state.users.find((item) => item.id === request.reviewedBy);
+    const requestCode = `CICS-REQ-${String(request.number).padStart(4, '0')}`;
+
+    let y = 112;
+    context.font = '700 32px Arial, sans-serif';
+    context.fillStyle = '#70050f';
+    context.fillText('CICS Equipment Borrowing Agreement', margin, y);
+    y += 48;
+    context.font = '700 18px Arial, sans-serif';
+    context.fillStyle = '#211b19';
+    context.fillText(`Borrowing Request ID: ${requestCode}`, margin, y);
+    y += 28;
+
+    const drawMeta = (label, value) => {
+      const labelText = `${label}: `;
+      context.font = '700 18px Arial, sans-serif';
+      context.fillStyle = '#211b19';
+      context.fillText(labelText, margin, y);
+      const labelWidth = context.measureText(labelText).width;
+      const valueFont = '18px Arial, sans-serif';
+      const endY = drawParagraph(value, margin + labelWidth, y, contentWidth - labelWidth, valueFont, '#211b19', 27);
+      y = Math.max(y + 27, endY + 5);
+    };
+    drawMeta('Student', borrower?.name || 'Unknown borrower');
+    drawMeta('Student ID', borrower?.institutionalId || '—');
+    drawMeta('College / department', borrower?.affiliation || 'CICS');
+    drawMeta('Assigned office', officeName(requestOfficeId(request)));
+    drawMeta('Approved borrowing date', moneyDate(request.borrowDate));
+    drawMeta('Expected return date', moneyDate(request.returnDate));
+
+    y += 14;
+    const equipmentTitle = 'Equipment';
+    context.font = '700 25px Arial, sans-serif';
+    context.fillStyle = '#70050f';
+    context.fillText(equipmentTitle, margin, y);
+    y += 20;
+    const columns = [contentWidth * 0.53, contentWidth * 0.19, contentWidth * 0.28];
+    const tableHeaders = ['Equipment', 'Quantity', 'Asset ID'];
+    const drawTableRow = (values, rowHeight, header = false) => {
+      let x = margin;
+      values.forEach((value, index) => {
+        context.fillStyle = header ? '#f3f0ed' : '#fff';
+        context.fillRect(x, y, columns[index], rowHeight);
+        context.strokeStyle = '#bbb';
+        context.strokeRect(x, y, columns[index], rowHeight);
+        context.font = `${header ? '700' : '400'} 17px Arial, sans-serif`;
+        context.fillStyle = '#211b19';
+        const lines = wrapText(value, context.font, columns[index] - 22);
+        lines.forEach((line, lineIndex) => context.fillText(line, x + 11, y + 29 + lineIndex * 23));
+        x += columns[index];
+      });
+      y += rowHeight;
+    };
+    drawTableRow(tableHeaders, 48, true);
+    request.items.forEach((entry) => {
+      const item = equipmentById(entry.equipmentId);
+      const values = [item?.name || 'Removed equipment', String(entry.quantity), item?.code || '—'];
+      const rowLines = values.map((value, index) => wrapText(value, '17px Arial, sans-serif', columns[index] - 22).length);
+      drawTableRow(values, Math.max(48, Math.max(...rowLines) * 23 + 16));
+    });
+
+    y += 25;
+    context.font = '700 25px Arial, sans-serif';
+    context.fillStyle = '#70050f';
+    context.fillText('Purpose', margin, y);
+    y += 12;
+    y = drawParagraph(request.purpose, margin, y + 20, contentWidth, '18px Arial, sans-serif', '#211b19', 28) + 22;
+
+    const agreementText = 'I accept responsibility for the equipment listed above from release until its return is inspected by the assigned office. I agree to return every item by the stated deadline in the condition received, except for ordinary wear. I will promptly report loss or damage and understand that applicable institutional policies may make me responsible for repair or replacement costs.';
+    const agreementLines = wrapText(agreementText, '18px Arial, sans-serif', contentWidth - 44);
+    const acknowledgment = 'Student acknowledgment: I have read and agree to these terms.';
+    const acknowledgmentLines = wrapText(acknowledgment, '18px Arial, sans-serif', contentWidth - 44);
+    const agreementHeight = 96 + (agreementLines.length + acknowledgmentLines.length) * 28;
+    const agreementTop = y;
+    context.strokeStyle = '#aaa';
+    context.strokeRect(margin, agreementTop, contentWidth, agreementHeight);
+    context.font = '700 22px Arial, sans-serif';
+    context.fillStyle = '#70050f';
+    context.fillText('Liability agreement', margin + 18, agreementTop + 34);
+    const termsEnd = drawParagraph(agreementText, margin + 18, agreementTop + 66, contentWidth - 36, '18px Arial, sans-serif', '#211b19', 28);
+    context.font = '700 18px Arial, sans-serif';
+    context.fillStyle = '#211b19';
+    acknowledgmentLines.forEach((line, index) => context.fillText(line, margin + 18, termsEnd + 12 + index * 28));
+    y = agreementTop + agreementHeight + 24;
+    const approvalDate = request.reviewedAt ? new Date(request.reviewedAt).toLocaleString() : '—';
+    y = drawParagraph(`Approved by: ${approver?.name || 'CICS Administrator'}`, margin, y, contentWidth, '18px Arial, sans-serif', '#211b19', 27) + 6;
+    y = drawParagraph(`Approval date: ${approvalDate}`, margin, y, contentWidth, '18px Arial, sans-serif', '#211b19', 27) + 20;
+    const signatureTop = y + 45;
+    const signatureGap = 60;
+    const signatureWidth = (contentWidth - signatureGap) / 2;
+    drawRule(margin, signatureTop, signatureWidth, '#555');
+    drawRule(margin + signatureWidth + signatureGap, signatureTop, signatureWidth, '#555');
+    context.font = '16px Arial, sans-serif';
+    context.fillStyle = '#211b19';
+    context.fillText('Student signature / date', margin, signatureTop + 25);
+    context.fillText('Office administrator signature / date', margin + signatureWidth + signatureGap, signatureTop + 25);
+    y = signatureTop + 85;
+    context.font = '14px Arial, sans-serif';
+    context.fillStyle = '#777';
+    context.fillText(`Generated by CICS Equipment Desk · ${new Date().toLocaleString()}`, margin, y);
+
+    const output = document.createElement('canvas');
+    output.width = canvas.width;
+    output.height = Math.ceil((y + 55) * scale);
+    const outputContext = output.getContext('2d');
+    if (!outputContext) {
+      flash('Your browser could not finish creating the agreement image.', 'error');
+      render();
+      return;
+    }
+    outputContext.drawImage(canvas, 0, 0, canvas.width, output.height, 0, 0, output.width, output.height);
+    downloadPngCanvas(output, `cics-borrowing-agreement-${requestCode}.png`, 'Borrowing agreement');
   }
 
   function authPage(page) {
@@ -344,6 +913,7 @@
     return `<main class="auth-shell">
       <section class="auth-brand"><div class="brand-mark">C</div><p class="eyebrow">ZPPSU · College of Information and Computer Sciences</p><h1>Equipment,<br>checked in.</h1><p>One place to request, release, and return CICS laboratory equipment.</p><div class="auth-foot">CICS Equipment Borrowing Management System</div></section>
       <section class="auth-panel"><div class="auth-card">
+        <div class="institution-logos"><img src="assets/images/cics-logo.png" alt="College of Information and Computer Sciences logo"><img src="assets/images/zppsu-logo.png" alt="Zamboanga Peninsula Polytechnic State University logo"></div>
         ${displayNotice()}
         <p class="eyebrow">${register ? (firstUser ? 'Initial setup' : 'CICS community') : portal ? (portal === 'admin' ? 'Administrator & personnel portal' : 'Borrower portal') : 'CICS equipment desk'}</p>
         <h2>${register ? (firstUser ? 'Create administrator' : 'Create your account') : loginChoice ? 'Choose your sign-in' : portal === 'admin' ? 'Administrator sign in' : portal === 'borrower' ? 'Borrower sign in' : 'Welcome back'}</h2>
@@ -384,11 +954,11 @@
     document.body.className = 'app-body';
     const unread = state.notifications.filter((item) => item.userId === user.id && !item.read).length;
     return `<div class="layout">
-      <aside class="sidebar" id="sidebar"><a class="brand" href="#dashboard"><span class="brand-mark small">C</span><span><b>CICS</b><small>Equipment Desk</small></span></a>
+      <aside class="sidebar" id="sidebar"><a class="brand" href="#dashboard"><span class="brand-logos"><img src="assets/images/cics-logo.png" alt=""><img src="assets/images/zppsu-logo.png" alt=""></span><span><b>CICS</b><small>Equipment Desk</small></span></a>
         <div class="nav-label">WORKSPACE</div><nav class="nav-links">
           ${navLink('dashboard', 'Dashboard', '▦', page)}
           ${navLink('equipment', 'Equipment', '▤', page)}
-          ${navLink('requests', 'Borrowing requests', '↗', page, user.role === 'admin' ? state.requests.filter((item) => item.status === 'Pending').length : 0)}
+          ${navLink('requests', 'Borrowing requests', '↗', page, isStaff(user) ? state.requests.filter((item) => item.status === 'Pending' && canManageRequest(user, item)).length : 0)}
           ${isStaff(user) ? navLink('transactions', 'Issue & return', '⇄', page) : ''}
           ${isStaff(user) ? navLink('reports', 'Reports', '▥', page) : ''}
           ${user.role === 'admin' ? navLink('accounts', 'Accounts', '♙', page) : ''}
@@ -405,6 +975,20 @@
     </div>`;
   }
 
+  function signOutConfirmation() {
+    return `<div class="signout-backdrop" role="presentation"><section class="signout-modal" role="dialog" aria-modal="true" aria-labelledby="signout-title" aria-describedby="signout-description" tabindex="-1">
+      <div class="signout-icon" aria-hidden="true">↪</div><p class="eyebrow">Sign out</p><h2 id="signout-title">Are you sure?</h2>
+      <p id="signout-description">You’ll need to sign in again to continue using the equipment desk.</p>
+      <div class="signout-actions"><button class="button secondary" data-action="cancel-logout">Stay signed in</button><button class="button danger" data-action="confirm-logout">Sign out</button></div>
+    </section></div>`;
+  }
+
+  function closeSignOutConfirmation() {
+    signOutConfirmOpen = false;
+    render();
+    app.querySelector('[data-action="logout"]')?.focus();
+  }
+
   function pageHeading(eyebrow, title, description, action = '') {
     return `<div class="page-heading"><div><p class="eyebrow">${encode(eyebrow)}</p><h1>${encode(title)}</h1><p class="muted-text">${encode(description)}</p></div>${action}</div>`;
   }
@@ -413,50 +997,97 @@
     return `<article class="stat-card"><div class="stat-top"><span>${encode(label)}</span><span class="stat-icon ${color}">◈</span></div><strong>${Number(value).toLocaleString()}</strong><small>${encode(caption)}</small></article>`;
   }
 
+  function dashboardStatCard(label, value, caption, color, page, filter = 'all') {
+    return `<button type="button" class="stat-card dashboard-stat-card" data-action="dashboard-filter" data-page="${page}" data-filter="${filter}" aria-label="View ${encode(label)} records, ${Number(value)}"><span class="stat-top"><span>${encode(label)}</span><span class="stat-icon ${color}">◈</span></span><strong>${Number(value).toLocaleString()}</strong><small>${encode(caption)}</small></button>`;
+  }
+
+  function transactionDisplayStatus(transaction) {
+    return transaction.status === 'Borrowed' && transaction.returnDate < nowDate() ? 'Overdue' : transaction.status;
+  }
+
+  function inventoryMetrics(equipment) {
+    const availableEquipment = equipment.filter((item) => item.condition === 'Good' && item.available > 0);
+    return {
+      equipmentTypes: equipment.length,
+      totalUnits: equipment.reduce((sum, item) => sum + Math.max(0, Number(item.quantity) || 0), 0),
+      availableTypes: availableEquipment.length,
+      availableUnits: availableEquipment.reduce((sum, item) => sum + Math.max(0, Number(item.available) || 0), 0)
+    };
+  }
+
+  function requestDisplayStatus(request, transaction = state.transactions.find((item) => item.requestId === request.id)) {
+    if (transaction?.status === 'Borrowed' && transaction.returnDate < nowDate()) return 'Overdue';
+    if (request.status !== 'Approved') return request.status;
+    return transaction?.status || request.status;
+  }
+
   function dashboardPage(user) {
-    const borrowed = state.transactions.filter((item) => item.status === 'Borrowed');
-    const overdue = borrowed.filter((item) => item.returnDate < nowDate());
-    const myRequests = state.requests.filter((item) => item.borrowerId === user.id);
+    const cicsInventory = inventoryMetrics(state.equipment);
+    const visibleRequests = state.requests.filter((request) => user.role === 'borrower'
+      ? request.borrowerId === user.id && !request.hiddenFromBorrowerHistory
+      : canManageRequest(user, request));
+    const visibleRequestIds = new Set(visibleRequests.map((request) => request.id));
+    const visibleTransactions = state.transactions.filter((transaction) => visibleRequestIds.has(transaction.requestId));
+    const borrowed = visibleTransactions.filter((transaction) => transaction.status === 'Borrowed');
+    const overdue = borrowed.filter((transaction) => transaction.returnDate < nowDate());
+    const pending = visibleRequests.filter((request) => request.status === 'Pending');
+    const recentRequests = visibleRequests.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5);
     let cards;
     if (user.role === 'borrower') {
+      const approved = visibleRequests.filter((request) => ['Approved', 'Cancellation Pending', 'Rescheduling Pending'].includes(request.status)
+        && !visibleTransactions.some((transaction) => transaction.requestId === request.id));
       cards = [
-        ['Available equipment', state.equipment.reduce((sum, item) => sum + item.available, 0), 'Units ready to request', 'blue'],
-        ['My pending', myRequests.filter((item) => item.status === 'Pending').length, 'Awaiting review', 'amber'],
-        ['Approved', myRequests.filter((item) => item.status === 'Approved').length, 'Ready for release', 'green'],
-        ['Currently borrowed', borrowed.filter((item) => state.requests.find((r) => r.id === item.requestId)?.borrowerId === user.id).length, 'Active transactions', 'violet']
+        ['Available equipment', cicsInventory.availableTypes, `${cicsInventory.availableUnits.toLocaleString()} units ready to request`, 'blue', 'equipment', 'all'],
+        ['My pending', pending.length, 'Awaiting review', 'amber', 'requests', 'Pending'],
+        ['Approved', approved.length, 'Ready for release', 'green', 'requests', 'Approved'],
+        ['Currently borrowed', borrowed.length - overdue.length, 'Active, not overdue', 'violet', 'requests', 'Borrowed'],
+        ['Overdue', overdue.length, 'Past return date', 'red', 'requests', 'Overdue'],
+        ['All requests', visibleRequests.length, 'Your borrowing history', 'blue', 'requests', 'all']
       ];
     } else if (user.role === 'staff') {
-      const assigned = state.requests.filter((item) => item.assignedTo === user.id);
+      const officeEquipment = state.equipment.filter((item) => equipmentOfficeId(item) === staffOfficeId(user));
+      const officeInventory = inventoryMetrics(officeEquipment);
+      const pendingChanges = visibleRequests.flatMap((request) => request.modificationRequests || []).filter((change) => change.status === 'Pending');
+      const pendingDamageReports = visibleRequests.reduce((sum, request) => sum + (request.damageReports || []).filter((report) => report.status === 'Pending').length, 0);
+      const upcoming = borrowed.filter((item) => daysUntil(item.returnDate) >= 0 && daysUntil(item.returnDate) <= 7);
       cards = [
-        ['Pending requests', assigned.filter((item) => item.status === 'Pending').length, 'Assigned for review', 'amber'],
-        ['Approved requests', assigned.filter((item) => item.status === 'Approved').length, 'Approved borrowing requests', 'green'],
-        ['Equipment for release', assigned.filter((item) => item.status === 'Approved' && !state.transactions.some((t) => t.requestId === item.id)).length, 'Approved, not yet issued', 'blue'],
-        ['Equipment for return', borrowed.filter((item) => state.requests.find((r) => r.id === item.requestId)?.assignedTo === user.id).length, 'Active transactions', 'violet'],
-        ['Overdue equipment', overdue.filter((item) => state.requests.find((r) => r.id === item.requestId)?.assignedTo === user.id).length, 'Active transactions past due', 'red']
+        ['Total equipment', officeInventory.equipmentTypes, `${officeInventory.totalUnits.toLocaleString()} units assigned to this office`, 'blue', 'equipment', 'all'],
+        ['Available', officeInventory.availableTypes, `${officeInventory.availableUnits.toLocaleString()} units ready to request`, 'green', 'equipment', 'available'],
+        ['Unavailable units', Math.max(0, officeInventory.totalUnits - officeInventory.availableUnits), 'Borrowed or out of service', 'violet', 'equipment', 'unavailable'],
+        ['All requests', visibleRequests.length, 'Requests for your office', 'blue', 'requests', 'all'],
+        ['Pending requests', pending.length, 'Awaiting office decision', 'amber', 'requests', 'Pending'],
+        ['Active borrowing', borrowed.length, 'Including overdue loans', 'violet', 'transactions', 'Active'],
+        ['Upcoming returns', upcoming.length, 'Due within 7 days', 'blue', 'transactions', 'Due soon'],
+        ['Overdue', overdue.length, 'Past return date', 'red', 'transactions', 'Overdue'],
+        ['Pending changes', pendingChanges.length, 'Cancellation, date, or extension requests', 'amber', 'requests', 'Pending changes'],
+        ['Damage reports', pendingDamageReports, 'Unresolved reports', 'red', 'requests', 'Damage reports']
       ];
     } else {
       cards = [
-        ['Total equipment', state.equipment.reduce((sum, item) => sum + item.quantity, 0), 'Items in CICS inventory', 'blue'],
-        ['Available', state.equipment.reduce((sum, item) => sum + item.available, 0), 'Units ready to borrow', 'green'],
-        ['Borrowed', state.equipment.reduce((sum, item) => sum + (item.borrowed || 0), 0), 'Units currently issued', 'violet'],
-        ['Pending requests', state.requests.filter((item) => item.status === 'Pending').length, 'Awaiting decision', 'amber'],
-        ['Overdue', overdue.length, 'Active transactions past due', 'red']
+        ['Total equipment', cicsInventory.equipmentTypes, `${cicsInventory.totalUnits.toLocaleString()} units in CICS inventory`, 'blue', 'equipment', 'all'],
+        ['Available', cicsInventory.availableTypes, `${cicsInventory.availableUnits.toLocaleString()} units ready to borrow`, 'green', 'equipment', 'available'],
+        ['Borrowed', borrowed.length, 'Active transactions, including overdue', 'violet', 'transactions', 'Active'],
+        ['All requests', visibleRequests.length, 'All CICS requests', 'blue', 'requests', 'all'],
+        ['Pending requests', pending.length, 'Awaiting decision', 'amber', 'requests', 'Pending'],
+        ['Overdue', overdue.length, 'Active transactions past due', 'red', 'transactions', 'Overdue']
       ];
     }
-    const scope = user.role === 'borrower' ? (item) => state.requests.find((r) => r.id === item.requestId)?.borrowerId === user.id
-      : user.role === 'staff' ? (item) => state.requests.find((r) => r.id === item.requestId)?.assignedTo === user.id : () => true;
-    const recent = state.transactions.filter(scope).slice().sort((a, b) => b.releasedAt.localeCompare(a.releasedAt)).slice(0, 5);
-    const overdueForUser = overdue.filter(scope);
-    const cardsHtml = cards.map(([label, value, caption, color]) => statCard(label, value, caption, color)).join('');
-    const recentRows = recent.length ? recent.map((transaction) => {
-      const request = state.requests.find((item) => item.id === transaction.requestId);
-      return `<tr><td>REQ-${String(request?.number || '').padStart(4, '0')}<small class="table-sub">${encode(fullName(request?.borrowerId))}</small></td><td>${encode((request?.items || []).map((entry) => equipmentById(entry.equipmentId)?.name).filter(Boolean).join(', ') || '—')}</td><td>${moneyDate(transaction.returnDate)}</td><td>${badge(transaction.status === 'Borrowed' && transaction.returnDate < nowDate() ? 'Overdue' : transaction.status)}</td></tr>`;
+    const cardsHtml = cards.map(([label, value, caption, color, page, filter]) => dashboardStatCard(label, value, caption, color, page, filter)).join('');
+    const recentRows = recentRequests.length ? recentRequests.map((request) => {
+      const transaction = visibleTransactions.find((item) => item.requestId === request.id);
+      const status = requestDisplayStatus(request, transaction);
+      const dueDate = transaction?.returnDate || request.returnDate;
+      return `<tr><td>REQ-${String(request.number).padStart(4, '0')}<small class="table-sub">${encode(fullName(request.borrowerId))}</small></td><td>${encode(request.items.map((entry) => equipmentById(entry.equipmentId)?.name).filter(Boolean).join(', ') || '—')}</td><td>${moneyDate(dueDate)}<small class="table-sub">${transaction?.status === 'Borrowed' ? encode(returnCountdown(dueDate)) : ''}</small></td><td>${badge(status)}</td></tr>`;
     }).join('') : '<tr><td colspan="4" class="empty-state compact">No equipment has been released yet.</td></tr>';
-    return `${pageHeading(new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }), `Good ${new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 18 ? 'afternoon' : 'evening'}, ${user.name.split(' ')[0]}.`, user.role === 'borrower' ? 'Here is an overview of your equipment borrowing.' : 'Here is what is happening across CICS equipment today.', user.role === 'borrower' ? '<a class="button primary" href="#equipment">Browse equipment <span>→</span></a>' : '')}
+    const overdueForUser = overdue;
+    return `${pageHeading(new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }), `Good ${new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 18 ? 'afternoon' : 'evening'}, ${user.name.split(' ')[0]}.`, user.role === 'borrower' ? 'Here is an overview of your equipment borrowing.' : user.role === 'staff' ? `Here is what is happening in ${officeName(staffOfficeId(user))} today.` : 'Here is what is happening across CICS equipment today.', user.role === 'borrower' ? '<a class="button primary" href="#equipment">Browse equipment <span>→</span></a>' : '')}
       <section class="stats-grid ${cards.length === 5 ? 'five' : ''}">${cardsHtml}</section>
       ${user.role === 'borrower' && !user.verified ? '<div class="alert error">Your account is awaiting CICS affiliation verification by an administrator. You can browse equipment, but cannot submit a request yet.</div>' : ''}
-      ${overdueForUser.length ? `<section class="panel overdue-panel"><div class="panel-heading"><div><h2>Overdue attention</h2><p>Borrowed equipment past its expected return date</p></div><a href="#transactions" class="text-link">View transactions →</a></div><div class="overdue-list">${overdueForUser.map((transaction) => `<div><span class="overdue-dot"></span><b>REQ-${String(state.requests.find((r) => r.id === transaction.requestId)?.number || '').padStart(4, '0')}</b><span>${encode(fullName(state.requests.find((r) => r.id === transaction.requestId)?.borrowerId))}</span><span class="due-date">Due ${moneyDate(transaction.returnDate)}</span></div>`).join('')}</div></section>` : ''}
-      <section class="panel"><div class="panel-heading"><div><h2>${user.role === 'borrower' ? 'My recent borrowing' : 'Recent borrowing activity'}</h2><p>Latest equipment release activity</p></div><a href="${user.role === 'borrower' ? '#requests' : '#transactions'}" class="text-link">View all →</a></div><div class="table-wrap"><table><thead><tr><th>Request / borrower</th><th>Equipment</th><th>Due</th><th>Status</th></tr></thead><tbody>${recentRows}</tbody></table></div></section>
+      ${overdueForUser.length ? `<section class="panel overdue-panel"><div class="panel-heading"><div><h2>Overdue attention</h2><p>Borrowed equipment past its expected return date</p></div><a href="${user.role === 'borrower' ? '#requests' : '#transactions'}" class="text-link">View ${user.role === 'borrower' ? 'requests' : 'transactions'} →</a></div><div class="overdue-list">${overdueForUser.map((transaction) => {
+        const request = visibleRequests.find((item) => item.id === transaction.requestId);
+        return `<div><span class="overdue-dot"></span><b>REQ-${String(request?.number || '').padStart(4, '0')}</b><span>${encode(fullName(request?.borrowerId))}</span><span class="due-date">Due ${moneyDate(transaction.returnDate)}</span></div>`;
+      }).join('')}</div></section>` : ''}
+      <section class="panel"><div class="panel-heading"><div><h2>${user.role === 'borrower' ? 'My recent requests' : 'Recent borrowing activity'}</h2><p>Latest requests and transaction statuses</p></div><a href="#requests" class="text-link">View all requests →</a></div><div class="table-wrap"><table><thead><tr><th>Request / borrower</th><th>Equipment</th><th>Due</th><th>Status</th></tr></thead><tbody>${recentRows}</tbody></table></div></section>
       ${user.role === 'admin' ? `<section class="panel"><div class="panel-heading"><div><h2>Recent system activity</h2><p>Latest actions by system users</p></div></div>${activityRows(state.activities.slice(0, 6))}</section>` : ''}`;
   }
 
@@ -527,7 +1158,7 @@
     return `<article class="equipment-card" data-equipment-id="${encode(item.id)}"><div class="equipment-image"><div class="equipment-visual-container">${equipmentVisual(item)}</div><div class="equipment-status">${badge(item.available > 0 && item.condition === 'Good' ? 'Available' : 'Unavailable')}</div></div><div class="equipment-card-body">
       <span class="equipment-category">${encode(item.category)} · ${encode(item.code)}</span><h3>${encode(item.name)}</h3><p>${encode(item.description || 'CICS laboratory equipment.')}</p>
       <div class="equipment-meta"><span>Available <b>${item.available}</b> / ${item.quantity}</span>${badge(item.condition)}</div>
-      <div class="row-actions"><button class="button small secondary" data-action="view-equipment" data-id="${encode(item.id)}">View details</button>${user.role === 'admin' ? `<button class="button small secondary" data-action="edit-equipment" data-id="${encode(item.id)}">Edit</button><button class="button small danger-outline" data-action="delete-equipment" data-id="${encode(item.id)}">Delete</button>` : ''}</div>
+      <div class="row-actions"><button class="button small secondary" data-action="view-equipment" data-id="${encode(item.id)}">View details</button>${canManageEquipment(user, item) ? `<button class="button small secondary" data-action="edit-equipment" data-id="${encode(item.id)}">Edit</button><button class="button small danger-outline" data-action="delete-equipment" data-id="${encode(item.id)}">Delete</button>` : ''}</div>
     </div></article>`;
   }
 
@@ -540,6 +1171,9 @@
     const photoCredit = photoSource
       ? `<p class="equipment-photo-credit">Photo: <a href="${encode(photoSource)}" target="_blank" rel="noopener noreferrer">${encode(item.imageCredit || seededImage?.credit || 'Image source')}</a></p>`
       : '';
+    const requestButton = available
+      ? `<button class="button primary" data-action="request-equipment" data-id="${encode(item.id)}">Go to borrowing request</button>`
+      : '<button class="button primary" disabled>Currently unavailable</button>';
     return `<div class="equipment-modal-backdrop">
       <section class="equipment-modal" role="dialog" aria-modal="true" aria-labelledby="equipment-detail-title" tabindex="-1">
         <button class="equipment-modal-close" data-action="close-equipment" aria-label="Close equipment details">×</button>
@@ -548,7 +1182,7 @@
           <p class="equipment-description">${encode(item.description || 'CICS laboratory equipment.')}</p>
           ${photoCredit}
           <dl class="equipment-detail-list"><div><dt>Total quantity</dt><dd>${item.quantity}</dd></div><div><dt>Available</dt><dd>${item.available}</dd></div><div><dt>Currently borrowed</dt><dd>${borrowed}</dd></div><div><dt>Condition</dt><dd>${badge(item.condition)}</dd></div><div><dt>Availability status</dt><dd>${badge(available ? 'Available' : 'Unavailable')}</dd></div></dl>
-          <div class="equipment-modal-actions"><button class="button secondary" data-action="close-equipment">Close</button>${user.role === 'borrower' ? '<a class="button primary" href="#requests">Go to borrowing request</a>' : user.role === 'admin' ? `<button class="button primary" data-action="edit-equipment" data-id="${encode(item.id)}">Edit equipment</button>` : ''}</div>
+          <div class="equipment-modal-actions"><button class="button secondary" data-action="close-equipment">Close</button>${user.role === 'borrower' ? requestButton : canManageEquipment(user, item) ? `<button class="button primary" data-action="edit-equipment" data-id="${encode(item.id)}">Edit equipment</button>` : ''}</div>
         </div>
       </section>
     </div>`;
@@ -564,8 +1198,14 @@
   }
 
   function equipmentPage(user) {
-    const categories = state.categories.map((item) => item.name);
-    const filtered = state.equipment.filter((item) => {
+    const allCategories = state.categories.map((item) => item.name);
+    const categories = user.role === 'staff'
+      ? allCategories.filter((category) => categoryOfficeId(category) === staffOfficeId(user))
+      : allCategories;
+    const equipment = user.role === 'staff'
+      ? state.equipment.filter((item) => equipmentOfficeId(item) === staffOfficeId(user))
+      : state.equipment;
+    const filtered = equipment.filter((item) => {
       const query = equipmentFilter.search.toLowerCase();
       const matchesSearch = !query || [item.name, item.code, item.description, item.category].some((text) => String(text || '').toLowerCase().includes(query));
       const matchesCategory = equipmentFilter.category === 'all' || equipmentFilter.category === item.category;
@@ -573,8 +1213,8 @@
       const matchesAvailability = equipmentFilter.availability === 'all' || (equipmentFilter.availability === 'available' ? available : !available);
       return matchesSearch && matchesCategory && matchesAvailability;
     });
-    const editing = state.equipment.find((item) => item.id === equipmentFilter.editId);
-    const equipmentForm = user.role === 'admin' ? `<section class="panel" id="equipment-form"><div class="panel-heading"><div><h2>${editing ? 'Edit equipment' : 'Add equipment'}</h2><p>Manage CICS inventory and quantities.</p></div>${editing ? '<button class="button small secondary" data-action="cancel-edit">Cancel</button>' : ''}</div>
+    const editing = equipment.find((item) => item.id === equipmentFilter.editId);
+    const equipmentForm = isStaff(user) ? `<section class="panel" id="equipment-form"><div class="panel-heading"><div><h2>${editing ? 'Edit equipment' : 'Add equipment'}</h2><p>${user.role === 'admin' ? 'Manage CICS inventory and quantities.' : `Manage inventory for ${encode(officeName(staffOfficeId(user)))}.`}</p></div>${editing ? '<button class="button small secondary" data-action="cancel-edit">Cancel</button>' : ''}</div>
       <form data-action="equipment-save" class="form-grid"><input type="hidden" name="equipmentId" value="${encode(editing?.id || '')}">
         <label>Equipment ID<input name="code" required maxlength="60" value="${encode(editing?.code || '')}"></label>
         <label>Equipment name<input name="name" required maxlength="150" value="${encode(editing?.name || '')}"></label>
@@ -585,8 +1225,8 @@
         <label class="span-2">Description<textarea name="description" rows="2" maxlength="500">${encode(editing?.description || '')}</textarea></label>
         <div class="span-2 form-actions"><button class="button primary">${editing ? 'Save changes' : 'Add equipment'}</button></div>
       </form></section>
-      <section class="panel"><div class="panel-heading"><div><h2>Equipment categories</h2><p>Add categories for CICS inventory.</p></div></div><form data-action="category-add" class="inline-form"><input name="category" placeholder="New category name" maxlength="100" required><button class="button secondary">Add</button></form><div class="tag-list">${categories.map((category) => `<span class="category-tag">${encode(category)}</span>`).join('')}</div></section>` : '';
-    return `${pageHeading('CICS inventory', 'Equipment', 'Browse equipment owned by the College of Information and Computer Sciences.', user.role === 'admin' ? '<a class="button primary" href="#equipment-form">＋ Add equipment</a>' : '')}
+      ${user.role === 'admin' ? `<section class="panel"><div class="panel-heading"><div><h2>Equipment categories</h2><p>Add categories for CICS inventory and assign them to an office.</p></div></div><form data-action="category-add" class="inline-form"><input name="category" placeholder="New category name" maxlength="100" required><select name="officeId" aria-label="Assign category to office" required>${state.offices.map((office) => `<option value="${encode(office.id)}">${encode(office.name)}</option>`).join('')}</select><button class="button secondary">Add</button></form><div class="tag-list">${state.categories.map((category) => `<span class="category-tag">${encode(category.name)} · ${encode(officeName(categoryOfficeId(category.name)))}</span>`).join('')}</div></section>` : ''}` : '';
+    return `${pageHeading('CICS inventory', 'Equipment', user.role === 'staff' ? `Equipment managed by ${officeName(staffOfficeId(user))}.` : 'Browse equipment owned by the College of Information and Computer Sciences.', isStaff(user) ? '<a class="button primary" href="#equipment-form">＋ Manage equipment</a>' : '')}
       ${equipmentForm}<div class="filter-bar"><label class="search-box"><span>⌕</span><input id="equipment-search" type="search" placeholder="Search equipment…" value="${encode(equipmentFilter.search)}"></label><select id="equipment-category" aria-label="Filter by category"><option value="all">All categories</option>${categories.map((category) => `<option ${equipmentFilter.category === category ? 'selected' : ''}>${encode(category)}</option>`).join('')}</select><select id="equipment-availability" aria-label="Filter by availability"><option value="all" ${equipmentFilter.availability === 'all' ? 'selected' : ''}>All availability</option><option value="available" ${equipmentFilter.availability === 'available' ? 'selected' : ''}>Available</option><option value="unavailable" ${equipmentFilter.availability === 'unavailable' ? 'selected' : ''}>Unavailable</option></select></div>
       <div class="equipment-grid">${filtered.length ? filtered.map((item) => equipmentCard(item, user)).join('') : '<div class="panel empty-state">No equipment matches your search.</div>'}</div>
       ${equipmentDetails(state.equipment.find((item) => item.id === selectedEquipmentId), user)}`;
@@ -595,20 +1235,42 @@
   function requestsPage(user) {
     const borrower = user.role === 'borrower';
     const statusPriority = { Pending: 0, Approved: 1, Rejected: 2 };
-    const requests = state.requests.filter((item) => borrower ? item.borrowerId === user.id : user.role === 'staff' ? item.assignedTo === user.id : true)
+    const visibleRequests = state.requests.filter((item) => borrower
+      ? item.borrowerId === user.id && !item.hiddenFromBorrowerHistory
+      : user.role === 'staff' ? canManageRequest(user, item) : true);
+    const requests = visibleRequests.filter((request) => {
+      const transaction = state.transactions.find((item) => item.requestId === request.id);
+      const status = requestFilter.status;
+      if (status === 'all') return true;
+      if (status === 'Pending') return request.status === 'Pending';
+      if (status === 'Approved') return ['Approved', 'Cancellation Pending', 'Rescheduling Pending'].includes(request.status) && !transaction;
+      if (status === 'Borrowed') return transaction?.status === 'Borrowed' && transaction.returnDate >= nowDate();
+      if (status === 'Overdue') return transaction?.status === 'Borrowed' && transaction.returnDate < nowDate();
+      if (status === 'Returned' || status === 'Lost') return transaction?.status === status;
+      if (status === 'Rejected' || status === 'Cancelled') return request.status === status;
+      if (status === 'Pending changes') return (request.modificationRequests || []).some((change) => change.status === 'Pending');
+      if (status === 'Damage reports') return (request.damageReports || []).some((report) => report.status === 'Pending');
+      return request.status === status;
+    })
       .sort((a, b) => (statusPriority[a.status] ?? 9) - (statusPriority[b.status] ?? 9) || b.createdAt.localeCompare(a.createdAt));
-    const form = borrower ? `<section class="panel"><div class="panel-heading"><div><h2>New borrowing request</h2><p>Requests are restricted to CICS equipment. Approval is required before release.</p></div></div>
+    const form = borrower ? `<section class="panel"><div class="panel-heading"><div><h2>New borrowing request</h2><p>${pendingRequestEquipmentId ? 'The selected equipment is ready. Complete the pickup date, return date, and borrowing purpose.' : 'Select equipment, then provide pickup and return dates and the borrowing purpose. Approval is required before release.'}</p></div></div>
       ${user.verified ? `<form data-action="request-create" class="form-stack request-form">
         <div class="request-items"><div class="items-heading"><b>Requested equipment</b><button type="button" class="text-link add-item">＋ Add another item</button></div>
-          ${requestItemRow()}
+          ${requestItemRow(pendingRequestEquipmentId)}
         </div>
         <label>Purpose of borrowing<textarea name="purpose" rows="3" maxlength="2000" placeholder="Describe the class, laboratory, or academic activity." required></textarea></label>
-        <div class="form-grid"><label>Borrowing date<input type="date" name="borrowDate" min="${nowDate()}" value="${nowDate()}" required></label><label>Expected return date<input type="date" name="returnDate" min="${nowDate()}" value="${tomorrowDate()}" required></label></div>
-        <label class="checkbox-label"><input type="checkbox" name="acknowledgement" required><span>I accept responsibility for the equipment and will return it in the recorded condition by the expected date.</span></label>
+        <div class="form-grid"><label>Pickup date<input type="date" name="borrowDate" min="${nowDate()}" value="${nowDate()}" required></label><label>Expected return date<input type="date" name="returnDate" min="${nowDate()}" value="${tomorrowDate()}" required></label></div>
         <button class="button primary">Submit request</button>
       </form>` : '<div class="alert error">Your CICS affiliation must be verified by an administrator before you can submit a request.</div>'}</section>` : '';
+    const ticketRequest = state.requests.find((item) => item.id === selectedTicketId);
+    const agreementRequest = state.requests.find((item) => item.id === selectedAgreementId);
+    const liabilityTransaction = state.transactions.find((item) => item.id === selectedLiabilityId);
+    const liabilityRequest = requests.find((item) => item.id === liabilityTransaction?.requestId);
+    const damageTransaction = state.transactions.find((item) => item.id === selectedDamageId);
+    const damageRequest = requests.find((item) => item.id === damageTransaction?.requestId);
     return `${pageHeading(borrower ? 'Your activity' : 'Review and fulfill', 'Borrowing requests', borrower ? 'Submit requests and follow their approval status.' : 'Review requests and coordinate equipment release.')}
-      ${form}<section class="panel"><div class="panel-heading"><div><h2>${borrower ? 'Request history' : 'All requests'}</h2><p>${requests.length} request${requests.length === 1 ? '' : 's'}</p></div></div><div class="request-list">${requests.length ? requests.map((request) => requestCard(request, user)).join('') : '<div class="empty-state">No borrowing requests yet.</div>'}</div></section>`;
+      ${form}<section class="panel"><div class="panel-heading"><div><h2>${borrower ? 'Request history' : 'All requests'}</h2><p>${requests.length} matching request${requests.length === 1 ? '' : 's'}</p></div><select id="request-status" class="request-status-filter" aria-label="Filter borrowing requests"><option value="all" ${requestFilter.status === 'all' ? 'selected' : ''}>All requests</option>${['Pending', 'Approved', 'Borrowed', 'Overdue', 'Returned', 'Lost', 'Rejected', 'Cancelled', 'Cancellation Pending', 'Rescheduling Pending', 'Extension Pending', 'Pending changes', 'Damage reports'].map((status) => `<option value="${status}" ${requestFilter.status === status ? 'selected' : ''}>${status}</option>`).join('')}</select></div><div class="request-list">${requests.length ? requests.map((request) => requestCard(request, user)).join('') : '<div class="empty-state">No borrowing requests match this filter.</div>'}</div></section>
+      ${borrower ? approvalTicket(ticketRequest, user) : ''}${borrower ? borrowingAgreement(agreementRequest, user) : ''}${liabilityRequest ? liabilityDocument(liabilityTransaction, liabilityRequest) : ''}${damageRequest ? damageLiabilityDocument(damageTransaction, damageRequest) : ''}`;
   }
 
   function tomorrowDate() {
@@ -617,34 +1279,165 @@
     return new Date(tomorrow.getTime() - tomorrow.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   }
 
-  function requestItemRow() {
-    const options = state.equipment.map((item) => `<option value="${encode(item.id)}" data-available="${item.available}" ${item.available < 1 || item.condition !== 'Good' ? 'disabled' : ''}>${encode(item.name)} · ${encode(item.code)} (${item.available} available)</option>`).join('');
-    return `<div class="request-item-row"><div class="request-item-fields"><select name="equipmentId[]" required><option value="">Select CICS equipment</option>${options}</select><input name="quantity[]" type="number" min="1" value="1" required aria-label="Quantity"><button type="button" class="remove-item" disabled aria-label="Remove item">×</button></div><div class="request-item-preview">${equipmentPhotoPlaceholder('Select equipment', 'Equipment photo appears here')}</div></div>`;
+  function requestItemRow(selectedEquipmentId = '') {
+    const selectedItem = state.equipment.find((item) => item.id === selectedEquipmentId);
+    const options = state.equipment.map((item) => `<option value="${encode(item.id)}" data-available="${item.available}" ${item.available < 1 || item.condition !== 'Good' ? 'disabled' : ''} ${item.id === selectedEquipmentId ? 'selected' : ''}>${encode(item.name)} · ${encode(item.code)} (${item.available} available)</option>`).join('');
+    const preview = selectedItem ? equipmentVisual(selectedItem) : equipmentPhotoPlaceholder('Select equipment', 'Equipment photo appears here');
+    return `<div class="request-item-row"><div class="request-item-fields"><select name="equipmentId[]" required><option value="">Select CICS equipment</option>${options}</select><input name="quantity[]" type="number" min="1" value="1" required aria-label="Quantity"><button type="button" class="remove-item" disabled aria-label="Remove item">×</button></div><div class="request-item-preview">${preview}</div></div>`;
+  }
+
+  function lossLiabilityForm(transaction, request) {
+    if (transaction.status !== 'Borrowed') return '';
+    const eligible = request.items.map((entry) => {
+      const alreadyReported = (transaction.lostItems || []).filter((lost) => lost.equipmentId === entry.equipmentId)
+        .reduce((sum, lost) => sum + lost.quantity, 0);
+      return { entry, item: equipmentById(entry.equipmentId), remaining: entry.quantity - alreadyReported };
+    }).filter((value) => value.item && value.remaining > 0);
+    if (!eligible.length) return '';
+    return `<details class="loss-report-details"><summary>Report lost item / record liability</summary>
+      <form data-action="loss-report" class="form-stack loss-report-form"><input type="hidden" name="transaction_id" value="${encode(transaction.id)}">
+        <label>Lost equipment<select name="equipment_id" required>${eligible.map(({ entry, item, remaining }, index) => `<option value="${encode(entry.equipmentId)}" data-remaining="${remaining}" ${index === 0 ? 'selected' : ''}>${encode(item.name)} · ${encode(item.code)} (${remaining} outstanding)</option>`).join('')}</select></label>
+        <label>Quantity lost<input type="number" name="quantity" min="1" max="${eligible[0].remaining}" value="1" required></label>
+        <label>Incident details<textarea name="notes" rows="2" maxlength="1000" placeholder="Describe when and how the loss was reported." required></textarea></label>
+        <div class="liability-terms"><b>Liability confirmation</b><p>I confirm that the selected equipment was reported lost and that the borrower is liable under the borrowing agreement and applicable institutional policy.</p>
+          <label class="checkbox-label"><input type="checkbox" name="borrowerLiable" required><span>Confirm and record the borrower's liability for this loss.</span></label>
+        </div>
+        <button class="button danger">Record loss and liability</button>
+      </form>
+    </details>`;
+  }
+
+  function damageLiabilityForm(transaction, request) {
+    if (transaction.status !== 'Returned' || transaction.condition !== 'Damaged') return '';
+    const eligible = request.items.map((entry) => {
+      const alreadyReported = (transaction.damagedItems || []).filter((damage) => damage.equipmentId === entry.equipmentId)
+        .reduce((sum, damage) => sum + damage.quantity, 0);
+      const alreadyLost = (transaction.lostItems || []).filter((lost) => lost.equipmentId === entry.equipmentId)
+        .reduce((sum, lost) => sum + lost.quantity, 0);
+      return { entry, item: equipmentById(entry.equipmentId), remaining: entry.quantity - alreadyReported - alreadyLost };
+    }).filter((value) => value.item && value.remaining > 0);
+    if (!eligible.length) return '';
+    return `<details class="loss-report-details damage-report-details"><summary>Report damage / record liability</summary>
+      <form data-action="damage-report" class="form-stack loss-report-form damage-report-form"><input type="hidden" name="transaction_id" value="${encode(transaction.id)}">
+        <label>Damaged equipment<select name="equipment_id" required>${eligible.map(({ entry, item, remaining }, index) => `<option value="${encode(entry.equipmentId)}" data-remaining="${remaining}" ${index === 0 ? 'selected' : ''}>${encode(item.name)} · ${encode(item.code)} (${remaining} available to report)</option>`).join('')}</select></label>
+        <label>Quantity damaged<input type="number" name="quantity" min="1" max="${eligible[0].remaining}" value="1" required></label>
+        <label>Damage details<textarea name="notes" rows="2" maxlength="1000" placeholder="Describe the damage observed during inspection." required></textarea></label>
+        <div class="liability-terms"><b>Borrower liability confirmation</b><p>Confirm the damage was observed on return and that the borrower is liable under applicable institutional policy.</p>
+          <label class="checkbox-label"><input type="checkbox" name="borrowerLiable" required><span>Confirm and record the borrower's liability for this damage.</span></label>
+        </div>
+        <button class="button danger">Record damage and liability</button>
+      </form>
+    </details>`;
+  }
+
+  function liabilityDocument(transaction, request) {
+    if (!transaction?.lostItems?.length || !request) return '';
+    const borrower = state.users.find((item) => item.id === request.borrowerId);
+    const reporter = state.users.find((item) => item.id === transaction.lostItems[transaction.lostItems.length - 1].reportedBy);
+    const reportDate = new Date(transaction.lostItems[transaction.lostItems.length - 1].reportedAt).toLocaleString();
+    const requestCode = `CICS-REQ-${String(request.number).padStart(4, '0')}`;
+    return `<div class="liability-document-backdrop" role="presentation"><article class="liability-document" role="dialog" aria-modal="true" aria-labelledby="liability-title" tabindex="-1">
+      <div class="liability-document-actions"><button class="button secondary" data-action="close-liability">Close</button><button class="button primary" data-action="print-liability">Print / Save PDF</button></div>
+      <header class="liability-document-header"><span>CICS EQUIPMENT DESK</span><h2 id="liability-title">Equipment Loss &amp; Liability Form</h2><p>Borrowing Request ID: <b>${requestCode}</b></p></header>
+      <section class="liability-person-grid"><p><b>Borrower:</b> ${encode(borrower?.name || 'Unknown borrower')}</p><p><b>Student ID:</b> ${encode(borrower?.institutionalId || '—')}</p><p><b>College / department:</b> ${encode(borrower?.affiliation || 'CICS')}</p><p><b>Pickup date:</b> ${moneyDate(request.borrowDate)}</p><p><b>Expected return date:</b> ${moneyDate(request.returnDate)}</p><p><b>Purpose:</b> ${encode(request.purpose)}</p></section>
+      <section class="liability-recorded-items"><h3>Reported lost equipment</h3><div class="table-wrap"><table><thead><tr><th>Equipment</th><th>Asset ID</th><th>Quantity</th><th>Incident details</th></tr></thead><tbody>${transaction.lostItems.map((lost) => {
+        const item = equipmentById(lost.equipmentId);
+        return `<tr><td>${encode(item?.name || 'Removed equipment')}</td><td>${encode(item?.code || '')}</td><td>${lost.quantity}</td><td>${encode(lost.notes)}</td></tr>`;
+      }).join('')}</tbody></table></div></section>
+      <section class="liability-agreement"><h3>Liability agreement</h3><p>The listed equipment was reported lost while assigned to this borrower. The borrower is responsible for the loss under the borrowing agreement and applicable institutional policy. Any assessment or recovery will follow the institution's established procedures; this report does not determine a replacement cost.</p><p><b>Student acknowledgment:</b> I have been informed of this loss report and the applicable liability process.</p></section>
+      <p class="liability-report-meta"><b>Recorded by:</b> ${encode(reporter?.name || 'CICS Administrator')} &nbsp; <b>Report date:</b> ${reportDate}</p>
+      <div class="ticket-signatures"><div>Borrower signature / date</div><div>Administrator signature / date</div></div>
+    </article></div>`;
+  }
+
+  function damageLiabilityDocument(transaction, request) {
+    if (!transaction?.damagedItems?.length || !request) return '';
+    const borrower = state.users.find((item) => item.id === request.borrowerId);
+    const report = transaction.damagedItems[transaction.damagedItems.length - 1];
+    const reporter = state.users.find((item) => item.id === report.reportedBy);
+    const requestCode = `CICS-REQ-${String(request.number).padStart(4, '0')}`;
+    return `<div class="liability-document-backdrop damage-document-backdrop" role="presentation"><article class="liability-document damage-liability-document" role="dialog" aria-modal="true" aria-labelledby="damage-title" tabindex="-1">
+      <div class="liability-document-actions"><button class="button secondary" data-action="close-damage-liability">Close</button><button class="button primary" data-action="print-damage-liability">Print / Save PDF</button></div>
+      <header class="liability-document-header"><span>CICS EQUIPMENT DESK</span><h2 id="damage-title">Equipment Damage &amp; Borrower Liability Form</h2><p>Borrowing Request ID: <b>${requestCode}</b></p></header>
+      <section class="liability-person-grid"><p><b>Borrower:</b> ${encode(borrower?.name || 'Unknown borrower')}</p><p><b>Student ID:</b> ${encode(borrower?.institutionalId || '—')}</p><p><b>College / department:</b> ${encode(borrower?.affiliation || 'CICS')}</p><p><b>Pickup date:</b> ${moneyDate(request.borrowDate)}</p><p><b>Expected return date:</b> ${moneyDate(request.returnDate)}</p><p><b>Purpose:</b> ${encode(request.purpose)}</p></section>
+      <section class="liability-recorded-items"><h3>Reported damaged equipment</h3><div class="table-wrap"><table><thead><tr><th>Equipment</th><th>Asset ID</th><th>Quantity</th><th>Damage details</th></tr></thead><tbody>${transaction.damagedItems.map((damage) => {
+        const item = equipmentById(damage.equipmentId);
+        return `<tr><td>${encode(item?.name || 'Removed equipment')}</td><td>${encode(item?.code || '')}</td><td>${damage.quantity}</td><td>${encode(damage.notes)}</td></tr>`;
+      }).join('')}</tbody></table></div></section>
+      <section class="liability-agreement"><h3>Damage and liability determination</h3><p>The equipment listed above was recorded as damaged during the return inspection. The administrator confirms that the borrower is liable for this damage under applicable institutional policy. Any repair or recovery assessment will follow the institution's established procedures; this form does not determine a repair or replacement cost.</p><p><b>Borrower acknowledgment:</b> I have been informed of this damage report and the applicable liability process.</p></section>
+      <p class="liability-report-meta"><b>Recorded by:</b> ${encode(reporter?.name || 'CICS Administrator')} &nbsp; <b>Report date:</b> ${new Date(report.reportedAt).toLocaleString()}</p>
+      <div class="ticket-signatures"><div>Borrower signature / date</div><div>Administrator signature / date</div></div>
+    </article></div>`;
   }
 
   function transactionsPage(user) {
-    const transactions = state.transactions.filter((transaction) => {
+    const officeTransactions = state.transactions.filter((transaction) => {
       const request = state.requests.find((item) => item.id === transaction.requestId);
-      return user.role === 'admin' || request?.assignedTo === user.id;
-    }).sort((a, b) => b.releasedAt.localeCompare(a.releasedAt));
+      return canManageRequest(user, request);
+    });
+    const transactions = officeTransactions.filter((transaction) => {
+      const request = state.requests.find((item) => item.id === transaction.requestId);
+      const borrower = state.users.find((item) => item.id === request?.borrowerId);
+      const status = transactionDisplayStatus(transaction);
+      const searchable = [request?.number, borrower?.name, borrower?.institutionalId, ...(request?.items || []).map((entry) => equipmentById(entry.equipmentId)?.name)].join(' ').toLowerCase();
+      const dateValue = transactionFilter.dateField === 'return'
+        ? transaction.returnDate
+        : transactionFilter.dateField === 'pickup'
+          ? request?.borrowDate
+          : request?.createdAt?.slice(0, 10);
+      const matchesStatus = transactionFilter.status === 'all'
+        || (transactionFilter.status === 'Active' && transaction.status === 'Borrowed')
+        || (transactionFilter.status === 'Due soon' && transaction.status === 'Borrowed' && daysUntil(transaction.returnDate) >= 0 && daysUntil(transaction.returnDate) <= 7)
+        || status === transactionFilter.status;
+      return (!transactionFilter.search || searchable.includes(transactionFilter.search.toLowerCase()))
+        && matchesStatus
+        && (!transactionFilter.date || dateValue === transactionFilter.date);
+    }).sort((a, b) => {
+      if (transactionFilter.sort === 'oldest') return a.releasedAt.localeCompare(b.releasedAt);
+      if (transactionFilter.sort === 'return-asc') return a.returnDate.localeCompare(b.returnDate);
+      if (transactionFilter.sort === 'return-desc') return b.returnDate.localeCompare(a.returnDate);
+      return b.releasedAt.localeCompare(a.releasedAt);
+    });
     const rows = transactions.map((transaction) => {
       const request = state.requests.find((item) => item.id === transaction.requestId);
       const overdue = transaction.status === 'Borrowed' && transaction.returnDate < nowDate();
-      const returnAction = transaction.status === 'Borrowed' ? `<form data-action="return" class="return-form"><input type="hidden" name="transaction_id" value="${encode(transaction.id)}"><select name="condition" aria-label="Condition after return">${conditions.map((condition) => `<option>${condition}</option>`).join('')}</select><input name="notes" placeholder="Inspection notes (optional)" maxlength="500"><button class="button small primary">Record return</button></form>` : `<span>${encode(transaction.condition)}${transaction.notes ? `<small class="table-sub">${encode(transaction.notes)}</small>` : ''}</span>`;
+      const lossHistory = transaction.lostItems?.length
+        ? `<div class="loss-history"><b>${transaction.lostItems.reduce((sum, item) => sum + item.quantity, 0)} lost item(s) recorded</b><button class="button small secondary" data-action="view-liability" data-id="${encode(transaction.id)}">View / Print liability form</button></div>`
+        : '';
+      const damageHistory = transaction.damagedItems?.length
+        ? `<div class="loss-history damage-history"><b>${transaction.damagedItems.reduce((sum, item) => sum + item.quantity, 0)} damaged item(s) recorded</b><button class="button small secondary" data-action="view-damage-liability" data-id="${encode(transaction.id)}">View / Print damage liability form</button></div>`
+        : '';
+      const damageForm = isStaff(user) && request ? damageLiabilityForm(transaction, request) : '';
+      const returnAction = transaction.status === 'Borrowed' ? `<div class="transaction-actions"><form data-action="return" class="return-form"><input type="hidden" name="transaction_id" value="${encode(transaction.id)}"><select name="condition" aria-label="Condition after return">${returnConditions.map((condition) => `<option>${condition}</option>`).join('')}</select><input name="notes" placeholder="Inspection notes (optional)" maxlength="500"><button class="button small primary">Record return</button></form>${isStaff(user) && request ? lossLiabilityForm(transaction, request) : ''}${lossHistory}</div>` : `<span>${encode(transaction.status === 'Lost' ? 'Loss recorded' : transaction.condition)}${transaction.notes ? `<small class="table-sub">${encode(transaction.notes)}</small>` : ''}</span>${damageForm}${lossHistory}${damageHistory}`;
       return `<tr><td><b>REQ-${String(request?.number || '').padStart(4, '0')}</b><small class="table-sub">${encode(fullName(request?.borrowerId))}</small></td><td>${(request?.items || []).map((entry) => `<span class="table-item">${encode(equipmentById(entry.equipmentId)?.name || 'Removed equipment')} × ${entry.quantity}</span>`).join('')}</td><td>${moneyDate(transaction.releasedAt.slice(0, 10))}</td><td>${moneyDate(transaction.returnDate)}</td><td>${badge(overdue ? 'Overdue' : transaction.status)}</td><td>${returnAction}</td></tr>`;
     }).join('');
-    return `${pageHeading('Equipment lifecycle', 'Issue & return', 'Record physical release, return, and post-return inspection.')}<section class="panel"><div class="panel-heading"><div><h2>Transactions</h2><p>Overdue transactions are highlighted automatically.</p></div></div>${transactions.length ? `<div class="table-wrap"><table><thead><tr><th>Request / borrower</th><th>Equipment</th><th>Released</th><th>Due</th><th>Status</th><th>Action / inspection</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty-state">No equipment has been released yet. Approve a request and record its release first.</div>'}</section>`;
+    const liabilityTransaction = transactions.find((item) => item.id === selectedLiabilityId);
+    const liabilityRequest = state.requests.find((item) => item.id === liabilityTransaction?.requestId);
+    const damageTransaction = transactions.find((item) => item.id === selectedDamageId);
+    const damageRequest = state.requests.find((item) => item.id === damageTransaction?.requestId);
+    return `${pageHeading('Equipment lifecycle', 'Issue & return', 'Record physical release, return, and post-return inspection.')}<section class="panel"><div class="panel-heading"><div><h2>Transactions</h2><p>For damage liability, record the return condition as Damaged, then submit the admin damage report.</p></div></div>
+      <div class="filter-bar transaction-filters"><label class="search-box"><span>⌕</span><input id="transaction-search" type="search" placeholder="Search borrower, ID, equipment, request…" value="${encode(transactionFilter.search)}"></label>
+        <select id="transaction-status" aria-label="Filter by transaction status"><option value="all">All statuses</option><option value="Active" ${transactionFilter.status === 'Active' ? 'selected' : ''}>Active borrowing (including overdue)</option><option value="Due soon" ${transactionFilter.status === 'Due soon' ? 'selected' : ''}>Due within 7 days</option>${['Borrowed', 'Overdue', 'Returned', 'Lost'].map((status) => `<option value="${status}" ${transactionFilter.status === status ? 'selected' : ''}>${status}</option>`).join('')}</select>
+        <select id="transaction-date-field" aria-label="Date field"><option value="submitted" ${transactionFilter.dateField === 'submitted' ? 'selected' : ''}>Submitted date</option><option value="pickup" ${transactionFilter.dateField === 'pickup' ? 'selected' : ''}>Pickup date</option><option value="return" ${transactionFilter.dateField === 'return' ? 'selected' : ''}>Return date</option></select>
+        <input id="transaction-date" type="date" aria-label="Filter by date" value="${encode(transactionFilter.date)}">
+        <select id="transaction-sort" aria-label="Sort transactions"><option value="newest" ${transactionFilter.sort === 'newest' ? 'selected' : ''}>Newest release</option><option value="oldest" ${transactionFilter.sort === 'oldest' ? 'selected' : ''}>Oldest release</option><option value="return-asc" ${transactionFilter.sort === 'return-asc' ? 'selected' : ''}>Return date ↑</option><option value="return-desc" ${transactionFilter.sort === 'return-desc' ? 'selected' : ''}>Return date ↓</option></select></div>
+      ${transactions.length ? `<div class="table-wrap"><table><thead><tr><th>Request / borrower</th><th>Equipment</th><th>Released</th><th>Due</th><th>Status</th><th>Action / inspection</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty-state">${officeTransactions.length ? 'No transactions match these filters.' : 'No equipment has been released yet. Approve a request and record its release first.'}</div>`}</section>${liabilityRequest ? liabilityDocument(liabilityTransaction, liabilityRequest) : ''}${damageRequest ? damageLiabilityDocument(damageTransaction, damageRequest) : ''}`;
   }
 
   function reportsPage(user) {
-    const rows = state.requests.filter((request) => user.role === 'admin' || request.assignedTo === user.id).flatMap((request) => request.items.map((entry) => {
+    const visibleRequests = state.requests.filter((request) => canManageRequest(user, request));
+    const visibleEquipment = user.role === 'staff'
+      ? state.equipment.filter((item) => equipmentOfficeId(item) === staffOfficeId(user))
+      : state.equipment;
+    const rows = visibleRequests.flatMap((request) => request.items.map((entry) => {
       const item = equipmentById(entry.equipmentId);
       const transaction = state.transactions.find((value) => value.requestId === request.id);
       return `<tr><td>REQ-${String(request.number).padStart(4, '0')}</td><td>${encode(fullName(request.borrowerId))}<small class="table-sub">${encode(state.users.find((value) => value.id === request.borrowerId)?.institutionalId || '')}</small></td><td>${encode(item?.name || 'Removed equipment')}<small class="table-sub">${encode(item?.code || '')}</small></td><td>${entry.quantity}</td><td>${badge(request.status)}</td><td>${transaction ? badge(transaction.status) : '—'}</td><td>${moneyDate(transaction?.returnDate || request.returnDate)}${transaction?.condition ? `<small class="table-sub">${encode(transaction.condition)}</small>` : ''}</td></tr>`;
     }));
-    const conditionSummary = conditions.filter((condition) => condition !== 'Good').map((condition) => ({ condition, count: state.equipment.filter((item) => item.condition === condition).length })).filter((item) => item.count);
+    const visibleTransactions = state.transactions.filter((transaction) => canManageRequest(user, state.requests.find((item) => item.id === transaction.requestId)));
+    const conditionSummary = conditions.filter((condition) => condition !== 'Good').map((condition) => ({ condition, count: visibleEquipment.filter((item) => item.condition === condition).length })).filter((item) => item.count);
     return `${pageHeading('Inventory & activity', 'Reports', 'Review CICS equipment, requests, returns, and overdue activity.', '<div class="heading-actions"><button class="button secondary" data-action="export">↓ Export CSV</button><button class="button primary" data-action="print">Print / Save PDF</button></div>')}
-      <section class="stats-grid report-stats">${statCard('Total equipment', state.equipment.reduce((sum, item) => sum + item.quantity, 0), 'CICS inventory units', 'blue')}${statCard('Requests', state.requests.length, 'All recorded requests', 'amber')}${statCard('Borrowed now', state.transactions.filter((item) => item.status === 'Borrowed').length, 'Active transactions', 'violet')}${statCard('Overdue', state.transactions.filter((item) => item.status === 'Borrowed' && item.returnDate < nowDate()).length, 'Past expected return date', 'red')}${statCard('Completed returns', state.transactions.filter((item) => item.status === 'Returned').length, 'Inspection recorded', 'green')}</section>
+      <section class="stats-grid report-stats">${statCard('Total equipment', visibleEquipment.reduce((sum, item) => sum + item.quantity, 0), 'Inventory units', 'blue')}${statCard('Requests', visibleRequests.length, 'Visible office requests', 'amber')}${statCard('Borrowed now', visibleTransactions.filter((item) => item.status === 'Borrowed').length, 'Active transactions', 'violet')}${statCard('Overdue', visibleTransactions.filter((item) => item.status === 'Borrowed' && item.returnDate < nowDate()).length, 'Past expected return date', 'red')}${statCard('Completed returns', visibleTransactions.filter((item) => item.status === 'Returned').length, 'Inspection recorded', 'green')}</section>
       <section class="panel report-panel"><div class="panel-heading"><div><h2>Borrowing history</h2><p>One row per item in a borrowing request</p></div></div>${rows.length ? `<div class="table-wrap"><table><thead><tr><th>Request</th><th>Borrower</th><th>Equipment</th><th>Qty</th><th>Request</th><th>Transaction</th><th>Due / condition</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<div class="empty-state">No report data yet.</div>'}</section>
       <section class="panel"><div class="panel-heading"><div><h2>Damaged or unavailable inventory</h2><p>Current equipment condition requiring attention</p></div></div>${conditionSummary.length ? `<div class="condition-counts">${conditionSummary.map((item) => `<div>${badge(item.condition)}<b>${item.count} equipment record(s)</b></div>`).join('')}</div>` : '<div class="empty-state compact">No equipment is currently marked damaged, missing, or under maintenance.</div>'}</section>
       ${user.role === 'admin' ? `<section class="panel"><div class="panel-heading"><div><h2>System activity</h2><p>Most recent 250 system actions</p></div></div>${activityRows(state.activities)}</section>` : ''}`;
@@ -671,20 +1464,41 @@
           ${transaction?.releasedAt ? `<p class="request-sub">Released ${new Date(transaction.releasedAt).toLocaleString()}${transaction.returnedAt ? ` · Returned ${new Date(transaction.returnedAt).toLocaleString()}` : ''}</p>` : ''}
           ${transaction?.condition ? `<p class="request-sub">Return condition: ${encode(transaction.condition)}${transaction.notes ? ` · ${encode(transaction.notes)}` : ''}</p>` : ''}
           ${request.rejectionReason ? `<p class="reject-reason">Reason: ${encode(request.rejectionReason)}</p>` : ''}
+          ${['Approved', 'Cancellation Pending', 'Rescheduling Pending', 'Extension Pending'].includes(request.status) ? `<div class="account-request-actions"><button class="button small secondary" data-action="view-agreement" data-id="${encode(request.id)}">View borrowing agreement</button><button class="button small primary" data-action="save-agreement-image" data-id="${encode(request.id)}">Save agreement as image</button></div>` : ''}
         </div></article>`;
       }).join('') : '<div class="empty-state">This borrower has no borrowing requests yet.</div>'}</div>
     </section>` : '';
+    const agreementRequest = state.requests.find((request) => request.id === selectedAgreementId);
     return `${pageHeading('Access management', 'Accounts', 'Create staff accounts and manage access for the CICS equipment system.')}
       <div class="two-column account-layout"><section class="panel"><div class="panel-heading"><div><h2>Create account</h2><p>Administrator-created accounts are verified immediately.</p></div></div><form data-action="account-create" class="form-stack">
         <label>Full name<input name="name" required maxlength="120"></label><label>Email<input name="email" type="email" required maxlength="190"></label><label>Student / employee ID<input name="institutionalId" required maxlength="60"></label><label>Course / department<input name="affiliation" required maxlength="120"></label>
-        <label>Role<select name="role"><option value="borrower">Borrower</option><option value="staff">Authorized personnel</option><option value="admin">Administrator</option></select></label><label>Initial password<input name="password" type="password" minlength="8" required></label><button class="button primary">Create account</button></form></section>
-      <section class="panel"><div class="panel-heading"><div><h2>System accounts</h2><p>${accounts.length} registered user${accounts.length === 1 ? '' : 's'}</p></div></div><div class="account-list">${accounts.map((account) => `<div class="account-row"><span class="avatar">${encode(account.name.slice(0, 1).toUpperCase())}</span><div class="account-detail"><b>${encode(account.name)}</b><small>${encode(account.email)} · ${encode(account.institutionalId)}</small><span>${encode(account.affiliation)} · ${encode(roleLabel(account.role))} · ${account.active ? 'Active' : 'Inactive'}${account.role === 'borrower' ? (account.verified ? ' · CICS verified' : ' · Verification needed') : ''}</span></div><div class="row-actions">${account.role === 'borrower' ? `<button class="button small secondary" data-action="view-account-activity" data-id="${encode(account.id)}">View borrowing</button>` : ''}${account.id !== currentUser().id ? `${account.role === 'borrower' && !account.verified && account.active ? `<button class="button small primary" data-action="verify-account" data-id="${encode(account.id)}">Verify CICS</button>` : ''}<button class="button small ${account.active ? 'danger-outline' : 'secondary'}" data-action="toggle-account" data-id="${encode(account.id)}">${account.active ? 'Deactivate' : 'Activate'}</button>` : '<span class="you-label">You</span>'}</div></div>`).join('')}</div></section></div>${borrowingHistory}`;
+        <label>Role<select name="role"><option value="borrower">Borrower</option><option value="staff">Office administrator</option><option value="admin">System administrator</option></select></label>
+        <label>Assigned office<select name="officeId"><option value="">Select for office administrator</option>${state.offices.map((office) => `<option value="${encode(office.id)}">${encode(office.name)}</option>`).join('')}</select></label>
+        <label>Initial password<input name="password" type="password" minlength="8" required></label><button class="button primary">Create account</button></form></section>
+      <section class="panel"><div class="panel-heading"><div><h2>System accounts</h2><p>${accounts.length} registered user${accounts.length === 1 ? '' : 's'}</p></div></div><div class="account-list">${accounts.map((account) => `<div class="account-row"><span class="avatar">${encode(account.name.slice(0, 1).toUpperCase())}</span><div class="account-detail"><b>${encode(account.name)}</b><small>${encode(account.email)} · ${encode(account.institutionalId)}</small><span>${encode(account.affiliation)} · ${encode(roleLabel(account.role))}${account.role === 'staff' ? ` · ${encode(officeName(staffOfficeId(account)))}` : ''} · ${account.active ? 'Active' : 'Inactive'}${account.role === 'borrower' ? (account.verified ? ' · CICS verified' : ' · Verification needed') : ''}</span></div><div class="row-actions">${account.role === 'borrower' ? `<button class="button small secondary" data-action="view-account-activity" data-id="${encode(account.id)}">View borrowing</button>` : ''}${account.id !== currentUser().id ? `${account.role === 'borrower' && !account.verified && account.active ? `<button class="button small primary" data-action="verify-account" data-id="${encode(account.id)}">Verify CICS</button>` : ''}<button class="button small ${account.active ? 'danger-outline' : 'secondary'}" data-action="toggle-account" data-id="${encode(account.id)}">${account.active ? 'Deactivate' : 'Activate'}</button>` : '<span class="you-label">You</span>'}</div></div>`).join('')}</div></section></div>${borrowingHistory}${agreementRequest ? borrowingAgreement(agreementRequest, currentUser()) : ''}`;
   }
 
   function notificationsPage(user) {
     const messages = state.notifications.filter((item) => item.userId === user.id);
+    const selectedNotification = messages.find((item) => item.id === selectedNotificationId);
+    const requestNumber = Number(selectedNotification?.message.match(/request\s*#(\d+)/i)?.[1]);
+    const request = selectedNotification?.requestId
+      ? state.requests.find((item) => item.id === selectedNotification.requestId)
+      : state.requests.find((item) => item.number === requestNumber);
+    const transaction = request && state.transactions.find((item) => item.requestId === request.id);
+    const borrower = request && state.users.find((item) => item.id === request.borrowerId);
+    const status = transaction?.status === 'Borrowed' && transaction.returnDate < nowDate()
+      ? 'Overdue'
+      : transaction?.status || request?.status || 'Information';
     return `${pageHeading('Updates', 'Notifications', 'Request status and equipment activity updates.', messages.some((item) => !item.read) ? '<button class="button secondary" data-action="read-notifications">Mark all read</button>' : '')}
-      <section class="panel"><div class="notification-list">${messages.length ? messages.map((message) => `<div class="notification-row ${message.read ? '' : 'unread'}"><span class="notification-icon">♧</span><div><p>${encode(message.message)}</p><small>${new Date(message.at).toLocaleString()}</small></div>${message.read ? '' : '<span class="unread-dot"></span>'}</div>`).join('') : '<div class="empty-state">You have no notifications.</div>'}</div></section>`;
+      <section class="panel"><div class="notification-list">${messages.length ? messages.map((message) => `<button type="button" class="notification-row ${message.read ? '' : 'unread'}" data-action="view-notification" data-id="${encode(message.id)}" aria-pressed="${message.read}" aria-label="View notification details: ${encode(message.message)}"><span class="notification-icon">♧</span><span class="notification-copy"><p>${encode(message.message)}</p><small>${new Date(message.at).toLocaleString()}</small></span>${message.read ? '' : '<span class="unread-dot"></span>'}</button>`).join('') : '<div class="empty-state">You have no notifications.</div>'}</div></section>
+      ${selectedNotification ? `<div class="notification-detail-backdrop" role="presentation"><article class="notification-detail" role="dialog" aria-modal="true" aria-labelledby="notification-detail-title" tabindex="-1">
+        <header><div><p class="eyebrow">Notification details</p><h2 id="notification-detail-title">${encode(request ? `Request #${request.number}` : 'Update')}</h2></div><button class="notification-detail-close" data-action="close-notification" aria-label="Close notification details">×</button></header>
+        <p class="notification-detail-message">${encode(selectedNotification.message)}</p>
+        <dl class="notification-detail-grid"><div><dt>Received</dt><dd>${new Date(selectedNotification.at).toLocaleString()}</dd></div><div><dt>Status</dt><dd>${encode(status)}</dd></div>
+          ${request ? `<div><dt>Borrower</dt><dd>${encode(borrower?.name || 'Unknown borrower')}</dd></div><div><dt>Student ID</dt><dd>${encode(borrower?.institutionalId || '—')}</dd></div><div><dt>Office</dt><dd>${encode(officeName(requestOfficeId(request)))}</dd></div><div><dt>Pickup date</dt><dd>${moneyDate(request.borrowDate)}</dd></div><div><dt>Expected return</dt><dd>${moneyDate(transaction?.returnDate || request.returnDate)}</dd></div><div class="notification-detail-wide"><dt>Purpose</dt><dd>${encode(request.purpose)}</dd></div><div class="notification-detail-wide"><dt>Equipment</dt><dd>${request.items.map((entry) => `${encode(equipmentById(entry.equipmentId)?.name || 'Removed equipment')} × ${entry.quantity}`).join('<br>')}</dd></div>` : ''}
+        </dl><footer class="notification-detail-actions"><button class="button primary" data-action="close-notification">Close</button></footer>
+      </article></div>` : ''}`;
   }
 
   function render() {
@@ -723,7 +1537,9 @@
       accounts: accountsPage,
       notifications: () => notificationsPage(user)
     };
-    app.innerHTML = shell(page, (pages[page] || pages.dashboard)(), user);
+    app.innerHTML = shell(page, (pages[page] || pages.dashboard)(), user)
+      + (signOutConfirmOpen ? signOutConfirmation() : '');
+    if (page === 'requests' && pendingRequestEquipmentId) app.querySelector('[name="purpose"]')?.focus();
   }
 
   function assertUnique(value, field, exceptId) {
@@ -734,7 +1550,8 @@
   }
 
   function activeReservedQuantity(equipmentId, excludingRequestId = '') {
-    return state.requests.filter((request) => request.id !== excludingRequestId && request.status === 'Approved' && !state.transactions.some((transaction) => transaction.requestId === request.id))
+    const reservedStatuses = ['Approved', 'Cancellation Pending', 'Rescheduling Pending'];
+    return state.requests.filter((request) => request.id !== excludingRequestId && reservedStatuses.includes(request.status) && !state.transactions.some((transaction) => transaction.requestId === request.id))
       .reduce((sum, request) => sum + request.items.filter((entry) => entry.equipmentId === equipmentId).reduce((itemSum, entry) => itemSum + entry.quantity, 0), 0);
   }
 
@@ -773,6 +1590,7 @@
         return;
       }
       if (action === 'register' || action === 'account-create') {
+        if (action === 'account-create' && currentUser()?.role !== 'admin') throw new Error('System administrator access only.');
         const name = String(data.get('name') || '').trim();
         const email = String(data.get('email') || '').trim().toLowerCase();
         const institutionalId = String(data.get('institutionalId') || '').trim();
@@ -785,10 +1603,13 @@
         assertUnique(institutionalId, 'institutionalId');
         const firstUser = state.users.length === 0;
         const role = action === 'account-create' ? String(data.get('role')) : (firstUser ? 'admin' : 'borrower');
+        const officeId = String(data.get('officeId') || '');
         if (!['admin', 'staff', 'borrower'].includes(role)) throw new Error('Select a valid account role.');
+        if (role === 'staff' && !state.offices.some((office) => office.id === officeId)) throw new Error('Select an office for the office administrator.');
         const passwordRecord = await createPasswordHash(userPassword);
         const user = {
           id: uid('user'), name, email, institutionalId, affiliation, role,
+          officeId: role === 'staff' ? officeId : '',
           accountType: String(data.get('accountType') || ''), passwordHash: passwordRecord.hash, passwordSalt: passwordRecord.salt,
           active: true, verified: firstUser || action === 'account-create', createdAt: new Date().toISOString()
         };
@@ -817,7 +1638,7 @@
       if (!user) throw new Error('Please sign in again.');
 
       if (action === 'equipment-save') {
-        if (user.role !== 'admin') throw new Error('Administrator access only.');
+        if (!isStaff(user)) throw new Error('Office administrator access only.');
         const id = String(data.get('equipmentId') || '');
         const existing = id ? equipmentById(id) : null;
         const code = String(data.get('code')).trim().toUpperCase();
@@ -825,6 +1646,10 @@
         const category = String(data.get('category')).trim();
         const quantity = Number(data.get('quantity'));
         const condition = String(data.get('condition'));
+        if (user.role === 'staff' && ((existing && !canManageEquipment(user, existing))
+          || categoryOfficeId(category) !== staffOfficeId(user))) {
+          throw new Error('Office administrators can only manage equipment assigned to their office.');
+        }
         if (!code || !name || !state.categories.some((item) => item.name === category) || !Number.isInteger(quantity) || quantity < 0 || !conditions.includes(condition)) {
           throw new Error('Enter valid equipment details and a non-negative whole-number quantity.');
         }
@@ -858,9 +1683,11 @@
       } else if (action === 'category-add') {
         if (user.role !== 'admin') throw new Error('Administrator access only.');
         const category = String(data.get('category')).trim();
+        const officeId = String(data.get('officeId') || '');
         if (!category) throw new Error('Enter a category name.');
+        if (!state.offices.some((office) => office.id === officeId)) throw new Error('Select an office for the category.');
         if (state.categories.some((item) => item.name.toLowerCase() === category.toLowerCase())) throw new Error('That category already exists.');
-        state.categories.push({ id: uid('cat'), name: category });
+        state.categories.push({ id: uid('cat'), name: category, officeId });
         log('category_added', category);
         flash('Category added.');
       } else if (action === 'request-create') {
@@ -871,8 +1698,8 @@
         const equipmentIds = data.getAll('equipmentId[]').map(String);
         const quantities = data.getAll('quantity[]').map(Number);
         if (!purpose || purpose.length > 2000 || !isValidDate(borrowDate) || !isValidDate(returnDate)
-          || borrowDate < nowDate() || returnDate <= borrowDate || data.get('acknowledgement') !== 'on') {
-          throw new Error('Provide a purpose, valid borrowing dates, and accept the responsibility acknowledgement.');
+          || borrowDate < nowDate() || returnDate <= borrowDate) {
+          throw new Error('Provide a purpose and valid pickup and return dates.');
         }
         const items = equipmentIds.map((equipmentId, index) => ({ equipmentId, quantity: quantities[index] }));
         if (!items.length || items.some((item) => !item.equipmentId || !Number.isInteger(item.quantity) || item.quantity < 1) || new Set(equipmentIds).size !== equipmentIds.length) {
@@ -882,38 +1709,173 @@
           const item = equipmentById(entry.equipmentId);
           if (!item || item.condition !== 'Good' || item.available < entry.quantity) throw new Error(`Requested quantity is unavailable for ${item?.name || 'an item'}.`);
         }
-        const request = { id: uid('req'), number: state.nextRequest++, borrowerId: user.id, purpose, borrowDate, returnDate, items, status: 'Pending', assignedTo: null, rejectionReason: '', createdAt: new Date().toISOString() };
+        const officeIds = [...new Set(items.map((entry) => equipmentOfficeId(equipmentById(entry.equipmentId))))];
+        if (officeIds.length !== 1) throw new Error('Submit separate requests for equipment managed by different offices.');
+        const request = { id: uid('req'), number: state.nextRequest++, borrowerId: user.id, purpose, borrowDate, returnDate, officeId: officeIds[0], items, status: 'Pending', assignedTo: null, rejectionReason: '', createdAt: new Date().toISOString() };
         state.requests.unshift(request);
-        state.users.filter((item) => item.role === 'admin' && item.active).forEach((admin) => notify(admin.id, `New borrowing request #${request.number} is pending review.`));
+        pendingRequestEquipmentId = '';
+        notifyRequestTeam(request, `New borrowing request #${request.number} from ${user.name} is pending review.`);
         log('request_submitted', `Request #${request.number}`);
         flash('Borrowing request submitted for approval.');
+      } else if (action === 'modify-request') {
+        if (user.role !== 'borrower') throw new Error('Only the borrower can request transaction changes.');
+        const request = state.requests.find((item) => item.id === data.get('request_id') && item.borrowerId === user.id);
+        const type = String(data.get('type') || '');
+        const reason = String(data.get('reason') || '').trim();
+        const transaction = request && state.transactions.find((item) => item.requestId === request.id);
+        if (!request || !['Approved', 'Cancellation Pending', 'Rescheduling Pending', 'Extension Pending'].includes(request.status)
+          || (request.modificationRequests || []).some((change) => change.status === 'Pending')) {
+          throw new Error('This request cannot be changed while another change is pending.');
+        }
+        if (!reason || reason.length > 500) throw new Error('Provide a reason of 500 characters or fewer.');
+        const change = { id: uid('change'), type, status: 'Pending', reason, requestedAt: new Date().toISOString() };
+        if (type === 'Cancellation') {
+          if (request.status !== 'Approved' || transaction) throw new Error('Only an unreleased approved request can be cancelled this way.');
+        } else if (type === 'Rescheduling') {
+          const borrowDate = String(data.get('borrowDate') || '');
+          const returnDate = String(data.get('returnDate') || '');
+          if (request.status !== 'Approved' || transaction || !isValidDate(borrowDate) || !isValidDate(returnDate)
+            || borrowDate < nowDate() || returnDate <= borrowDate) {
+            throw new Error('Choose valid future pickup and return dates for this rescheduling request.');
+          }
+          change.fromBorrowDate = request.borrowDate;
+          change.fromReturnDate = request.returnDate;
+          change.toBorrowDate = borrowDate;
+          change.toReturnDate = returnDate;
+        } else if (type === 'Extension') {
+          const returnDate = String(data.get('returnDate') || '');
+          if (!transaction || transaction.status !== 'Borrowed' || !isValidDate(returnDate) || returnDate <= transaction.returnDate) {
+            throw new Error('An extension needs an active borrowing and a later valid return date.');
+          }
+          change.fromReturnDate = transaction.returnDate;
+          change.toReturnDate = returnDate;
+        } else {
+          throw new Error('Choose cancellation, rescheduling, or extension.');
+        }
+        request.modificationRequests = request.modificationRequests || [];
+        request.modificationRequests.push(change);
+        request.status = `${type} Pending`;
+        notifyRequestTeam(request, `${type} request for borrowing request #${request.number} from ${user.name} is pending review.`, `modification:${change.id}`);
+        log(`${type.toLowerCase()}_requested`, `Request #${request.number}: ${reason}`);
+        flash(`${type} request sent to the office administrator.`);
       } else if (action === 'review') {
         if (!isStaff(user)) throw new Error('Staff access only.');
         const request = state.requests.find((item) => item.id === data.get('request_id'));
         const decision = String(event.submitter?.value || data.get('decision'));
         const reason = String(data.get('reason') || '').trim();
-        if (!request || request.status !== 'Pending' || (user.role === 'staff' && request.assignedTo !== user.id)) throw new Error('This request is no longer pending or is assigned to another staff member.');
+        if (!request || request.status !== 'Pending' || !canManageRequest(user, request)) throw new Error('This request is no longer pending or belongs to another office.');
         if (!['Approved', 'Rejected'].includes(decision) || (decision === 'Rejected' && !reason)) throw new Error('Choose approve or reject. A reason is required when rejecting.');
         if (decision === 'Approved') assertRequestItemsAvailable(request.items);
         request.status = decision;
         request.reviewedBy = user.id;
+        request.reviewedAt = new Date().toISOString();
         request.rejectionReason = decision === 'Rejected' ? reason : '';
-        notify(request.borrowerId, `Your request #${request.number} was ${decision.toLowerCase()}${decision === 'Rejected' ? `: ${reason}` : '.'}`);
+        notify(request.borrowerId, decision === 'Approved'
+          ? `Your request #${request.number} was approved. Your approval ticket is available in Borrowing requests.`
+          : `Your request #${request.number} was rejected: ${reason}`);
         log(`request_${decision.toLowerCase()}`, `Request #${request.number}${decision === 'Rejected' ? `: ${reason}` : ''}`);
         flash(`Request ${decision.toLowerCase()}.`);
+      } else if (action === 'review-modification') {
+        if (!isStaff(user)) throw new Error('Office administrator access only.');
+        const request = state.requests.find((item) => item.id === data.get('request_id'));
+        const change = request?.modificationRequests?.find((item) => item.id === data.get('change_id') && item.status === 'Pending');
+        const decision = String(event.submitter?.value || data.get('decision') || '');
+        const reviewReason = String(data.get('reviewReason') || '').trim();
+        if (!request || !change || !canManageRequest(user, request) || !['Approved', 'Rejected'].includes(decision)
+          || (decision === 'Rejected' && !reviewReason)) {
+          throw new Error('Choose a pending change request in your office. A rejection reason is required.');
+        }
+        const transaction = state.transactions.find((item) => item.requestId === request.id);
+        if (decision === 'Approved') {
+          if (change.type === 'Cancellation') {
+            if (request.status !== 'Cancellation Pending' || transaction) throw new Error('This request can no longer be cancelled.');
+            request.status = 'Cancelled';
+          } else if (change.type === 'Rescheduling') {
+            if (request.status !== 'Rescheduling Pending' || transaction) throw new Error('This request can no longer be rescheduled.');
+            assertRequestItemsAvailable(request.items, request.id);
+            request.borrowDate = change.toBorrowDate;
+            request.returnDate = change.toReturnDate;
+            request.status = 'Approved';
+          } else if (change.type === 'Extension') {
+            if (request.status !== 'Extension Pending' || !transaction || transaction.status !== 'Borrowed') throw new Error('This transaction can no longer be extended.');
+            request.returnDate = change.toReturnDate;
+            transaction.returnDate = change.toReturnDate;
+            request.status = 'Approved';
+          }
+        } else {
+          request.status = 'Approved';
+        }
+        change.status = decision;
+        change.reviewedBy = user.id;
+        change.reviewedAt = new Date().toISOString();
+        change.reviewReason = reviewReason;
+        const outcome = decision === 'Approved' ? 'approved' : `rejected: ${reviewReason}`;
+        notify(request.borrowerId, `Your ${change.type.toLowerCase()} request for borrowing request #${request.number} was ${outcome}.`, { requestId: request.id, sourceKey: `modification-review:${change.id}` });
+        log(`${change.type.toLowerCase()}_${decision.toLowerCase()}`, `Request #${request.number}${reviewReason ? `: ${reviewReason}` : ''}`);
+        flash(`${change.type} request ${decision.toLowerCase()}.`);
+      } else if (action === 'student-damage-report') {
+        if (user.role !== 'borrower') throw new Error('Only the borrower can submit this damage report.');
+        const request = state.requests.find((item) => item.id === data.get('request_id') && item.borrowerId === user.id);
+        const transaction = request && state.transactions.find((item) => item.requestId === request.id && item.status === 'Borrowed');
+        const equipmentId = String(data.get('equipmentId') || '');
+        const quantity = Number(data.get('quantity'));
+        const description = String(data.get('description') || '').trim();
+        const requestedItem = request?.items.find((entry) => entry.equipmentId === equipmentId);
+        const reportedQuantity = (request?.damageReports || []).filter((report) => report.equipmentId === equipmentId && report.status !== 'Rejected')
+          .reduce((sum, report) => sum + report.quantity, 0);
+        const imageFile = data.get('imageFile');
+        if (!request || !transaction || !requestedItem || !Number.isInteger(quantity) || quantity < 1
+          || quantity > requestedItem.quantity - reportedQuantity || !description || description.length > 1000) {
+          throw new Error('Select a borrowed item, enter a valid quantity, and describe the damage.');
+        }
+        const imageData = imageFile instanceof File && imageFile.size > 0 ? await readEquipmentImage(imageFile) : '';
+        const report = { id: uid('damage'), equipmentId, quantity, description, reportedAt: new Date().toISOString(), status: 'Pending', imageData };
+        request.damageReports = request.damageReports || [];
+        request.damageReports.push(report);
+        notifyRequestTeam(request, `A damage report for borrowing request #${request.number} from ${user.name} needs review.`, `damage-report:${report.id}`);
+        log('student_damage_reported', `Request #${request.number}: ${quantity} × ${equipmentById(equipmentId)?.code || equipmentId}`);
+        flash('Damage report submitted to the office administrator.');
+      } else if (action === 'review-damage-report') {
+        if (!isStaff(user)) throw new Error('Office administrator access only.');
+        const request = state.requests.find((item) => item.id === data.get('request_id'));
+        const report = request?.damageReports?.find((item) => item.id === data.get('report_id') && item.status === 'Pending');
+        const decision = String(event.submitter?.value || data.get('decision') || '');
+        const reviewReason = String(data.get('reviewReason') || '').trim();
+        const transaction = request && state.transactions.find((item) => item.requestId === request.id && item.status === 'Borrowed');
+        const item = report && equipmentById(report.equipmentId);
+        if (!request || !report || !canManageRequest(user, request) || !['Reviewed', 'Rejected'].includes(decision)
+          || (decision === 'Reviewed' && (!transaction || !item))) {
+          throw new Error('Select a pending damage report belonging to your office.');
+        }
+        report.status = decision;
+        report.reviewedBy = user.id;
+        report.reviewedAt = new Date().toISOString();
+        report.reviewReason = reviewReason;
+        if (decision === 'Reviewed') {
+          item.condition = 'Damaged';
+          item.available = 0;
+          transaction.damageReports = transaction.damageReports || [];
+          transaction.damageReports.push({ ...report });
+        }
+        notify(request.borrowerId, decision === 'Reviewed'
+          ? `Your damage report for request #${request.number} was reviewed. Equipment condition has been updated.`
+          : `Your damage report for request #${request.number} was rejected${reviewReason ? `: ${reviewReason}` : '.'}`,
+        { requestId: request.id, sourceKey: `damage-report-review:${report.id}` });
+        log(`student_damage_report_${decision.toLowerCase()}`, `Request #${request.number}${reviewReason ? `: ${reviewReason}` : ''}`);
+        flash(`Damage report marked ${decision.toLowerCase()}.`);
       } else if (action === 'assign') {
         if (user.role !== 'admin') throw new Error('Administrator access only.');
         const request = state.requests.find((item) => item.id === data.get('request_id'));
         const staffId = String(data.get('staff_id') || '');
         const staff = state.users.find((item) => item.id === staffId && item.role === 'staff' && item.active);
-        if (!request || request.status !== 'Pending' || !staff) throw new Error('Select an active staff account for a pending request.');
+        if (!request || request.status !== 'Pending' || !staff || staffOfficeId(staff) !== requestOfficeId(request)) throw new Error('Select an active office administrator for this request.');
         request.assignedTo = staff.id;
         notify(staff.id, `Borrowing request #${request.number} was assigned to you.`);
         log('request_assigned', `Request #${request.number} assigned to ${staff.name}`);
         flash('Request assigned to staff.');
       } else if (action === 'release') {
         const request = state.requests.find((item) => item.id === data.get('request_id'));
-        if (!isStaff(user) || !request || request.status !== 'Approved' || (user.role === 'staff' && request.assignedTo !== user.id) || state.transactions.some((item) => item.requestId === request.id)) {
+        if (!isStaff(user) || !request || request.status !== 'Approved' || !canManageRequest(user, request) || state.transactions.some((item) => item.requestId === request.id)) {
           throw new Error('Only an approved, assigned request without a previous release can be recorded.');
         }
         assertRequestItemsAvailable(request.items, request.id);
@@ -932,10 +1894,14 @@
         const request = transaction && state.requests.find((item) => item.id === transaction.requestId);
         const condition = String(data.get('condition'));
         const notes = String(data.get('notes') || '').trim();
-        if (!transaction || !request || (user.role === 'staff' && request.assignedTo !== user.id) || !conditions.includes(condition)) {
-          throw new Error('Transaction not found, already returned, or assigned to another staff member.');
+        if (!transaction || !request || !canManageRequest(user, request) || !returnConditions.includes(condition)) {
+          throw new Error('Transaction not found, already returned, or belongs to another office.');
         }
-        const returnItems = request.items.map((entry) => ({ entry, item: equipmentById(entry.equipmentId) }));
+        const returnItems = request.items.map((entry) => {
+          const lost = (transaction.lostItems || []).filter((item) => item.equipmentId === entry.equipmentId)
+            .reduce((sum, item) => sum + item.quantity, 0);
+          return { entry: { ...entry, quantity: entry.quantity - lost }, item: equipmentById(entry.equipmentId) };
+        }).filter(({ entry }) => entry.quantity > 0);
         if (returnItems.some(({ item }) => !item)) throw new Error('An equipment record for this transaction is missing.');
         returnItems.forEach(({ entry, item }) => {
           item.borrowed = Math.max(0, item.borrowed - entry.quantity);
@@ -950,10 +1916,74 @@
         notify(request.borrowerId, `Return for request #${request.number} was recorded (${condition.toLowerCase()}).`);
         log('equipment_returned', `Request #${request.number}, condition: ${condition}`);
         flash(condition === 'Good' ? 'Return recorded. Equipment is back in available stock.' : `Return recorded. Equipment marked ${condition.toLowerCase()} and is unavailable.`);
+      } else if (action === 'loss-report') {
+        if (!isStaff(user)) throw new Error('Office administrator access only.');
+        const transaction = state.transactions.find((item) => item.id === data.get('transaction_id') && item.status === 'Borrowed');
+        const request = transaction && state.requests.find((item) => item.id === transaction.requestId);
+        const equipmentId = String(data.get('equipment_id') || '');
+        const quantity = Number(data.get('quantity'));
+        const notes = String(data.get('notes') || '').trim();
+        const borrowerLiable = data.get('borrowerLiable') === 'on';
+        const requestedItem = request?.items.find((entry) => entry.equipmentId === equipmentId);
+        const previouslyLost = transaction?.lostItems?.filter((item) => item.equipmentId === equipmentId)
+          .reduce((sum, item) => sum + item.quantity, 0) || 0;
+        const item = equipmentById(equipmentId);
+        if (!transaction || !request || !canManageRequest(user, request) || !requestedItem || !item || !Number.isInteger(quantity) || quantity < 1
+          || quantity > requestedItem.quantity - previouslyLost || quantity > item.borrowed
+          || !notes || notes.length > 1000 || !borrowerLiable) {
+          throw new Error('Select a valid lost item and quantity, provide incident notes, and confirm the borrower liability.');
+        }
+        const reportedAt = new Date().toISOString();
+        item.quantity -= quantity;
+        item.borrowed -= quantity;
+        if (item.quantity === 0) {
+          item.available = 0;
+          item.condition = 'Missing';
+        }
+        transaction.lostItems = transaction.lostItems || [];
+        transaction.lostItems.push({ equipmentId, quantity, notes, reportedBy: user.id, reportedAt, borrowerLiable: true });
+        if (request.items.every((entry) => entry.quantity <= (transaction.lostItems || [])
+          .filter((lost) => lost.equipmentId === entry.equipmentId)
+          .reduce((sum, lost) => sum + lost.quantity, 0))) {
+          transaction.status = 'Lost';
+          transaction.closedAt = reportedAt;
+        }
+        selectedLiabilityId = transaction.id;
+        notify(request.borrowerId, `${quantity} ${item.name} item(s) from request #${request.number} were recorded as lost. Contact the CICS Equipment Desk about the liability report.`);
+        log('equipment_loss_reported', `Request #${request.number}: ${quantity} × ${item.code}; borrower liability confirmed.`);
+        flash('Loss recorded. Review or print the borrower liability form.');
+      } else if (action === 'damage-report') {
+        if (!isStaff(user)) throw new Error('Office administrator access only.');
+        const transaction = state.transactions.find((item) => item.id === data.get('transaction_id')
+          && item.status === 'Returned' && item.condition === 'Damaged');
+        const request = transaction && state.requests.find((item) => item.id === transaction.requestId);
+        const equipmentId = String(data.get('equipment_id') || '');
+        const quantity = Number(data.get('quantity'));
+        const notes = String(data.get('notes') || '').trim();
+        const borrowerLiable = data.get('borrowerLiable') === 'on';
+        const requestedItem = request?.items.find((entry) => entry.equipmentId === equipmentId);
+        const previouslyLost = transaction?.lostItems?.filter((item) => item.equipmentId === equipmentId)
+          .reduce((sum, item) => sum + item.quantity, 0) || 0;
+        const previouslyDamaged = transaction?.damagedItems?.filter((item) => item.equipmentId === equipmentId)
+          .reduce((sum, item) => sum + item.quantity, 0) || 0;
+        const item = equipmentById(equipmentId);
+        if (!transaction || !request || !canManageRequest(user, request) || !requestedItem || !item || !Number.isInteger(quantity) || quantity < 1
+          || quantity > requestedItem.quantity - previouslyLost - previouslyDamaged
+          || !notes || notes.length > 1000 || !borrowerLiable) {
+          throw new Error('Select a valid damaged item and quantity, provide inspection details, and confirm the borrower liability.');
+        }
+        const reportedAt = new Date().toISOString();
+        transaction.damagedItems = transaction.damagedItems || [];
+        transaction.damagedItems.push({ equipmentId, quantity, notes, reportedBy: user.id, reportedAt, borrowerLiable: true });
+        selectedDamageId = transaction.id;
+        notify(request.borrowerId, `${quantity} ${item.name} item(s) from request #${request.number} were recorded as damaged. Contact the CICS Equipment Desk about the liability report.`);
+        log('equipment_damage_reported', `Request #${request.number}: ${quantity} × ${item.code}; borrower liability confirmed.`);
+        flash('Damage and borrower liability recorded. Review or print the damage form.');
       } else {
         throw new Error('Unknown action.');
       }
       saveState();
+      ensureReturnReminders();
       render();
     } catch (error) {
       console.error(`Action "${action}" failed.`, error);
@@ -972,7 +2002,7 @@
   function exportReport() {
     const rows = [['Request ID', 'Borrower', 'Institutional ID', 'Affiliation', 'Equipment ID', 'Equipment', 'Quantity', 'Purpose', 'Request status', 'Transaction status', 'Released', 'Expected return', 'Returned', 'Return condition', 'Notes']];
     const user = currentUser();
-    state.requests.filter((request) => user.role === 'admin' || request.assignedTo === user.id).forEach((request) => {
+    state.requests.filter((request) => canManageRequest(user, request)).forEach((request) => {
       const transaction = state.transactions.find((item) => item.requestId === request.id);
       const borrower = state.users.find((item) => item.id === request.borrowerId);
       request.items.forEach((entry) => {
@@ -999,11 +2029,24 @@
   });
 
   app.addEventListener('click', (event) => {
-    const target = event.target.closest('[data-action], .add-item, .remove-item, .equipment-card, .equipment-modal-backdrop');
+    const target = event.target.closest('[data-action], .add-item, .remove-item, .equipment-card, .equipment-modal-backdrop, .approval-ticket-backdrop, .liability-document-backdrop, .damage-document-backdrop, .notification-detail-backdrop, .signout-backdrop');
     if (!target) return;
     const user = currentUser();
     const action = target.dataset.action;
-    if (target.classList.contains('menu-toggle')) {
+    if (action === 'dashboard-filter') {
+      const page = target.dataset.page;
+      const filter = target.dataset.filter || 'all';
+      if (page === 'requests') {
+        requestFilter.status = filter;
+      } else if (page === 'transactions') {
+        transactionFilter = { ...transactionFilter, search: '', status: filter, dateField: 'submitted', date: '' };
+      } else if (page === 'equipment') {
+        equipmentFilter = { ...equipmentFilter, search: '', category: 'all', availability: filter };
+      } else {
+        return;
+      }
+      navigate(page);
+    } else if (target.classList.contains('menu-toggle')) {
       document.getElementById('sidebar')?.classList.toggle('open');
     } else if (action === 'toggle-password') {
       const input = target.closest('.password-field')?.querySelector('input');
@@ -1014,18 +2057,110 @@
       target.setAttribute('aria-label', `${showPassword ? 'Hide' : 'Show'} password`);
       target.setAttribute('aria-pressed', String(showPassword));
     } else if (action === 'logout') {
+      signOutConfirmOpen = true;
+      render();
+      app.querySelector('[data-action="cancel-logout"]')?.focus();
+    } else if (action === 'cancel-logout' || (target.classList.contains('signout-backdrop') && event.target === target)) {
+      closeSignOutConfirmation();
+    } else if (action === 'confirm-logout') {
+      signOutConfirmOpen = false;
+      selectedTicketId = '';
+      selectedLiabilityId = '';
+      selectedDamageId = '';
+      selectedAgreementId = '';
+      selectedNotificationId = '';
+      pendingRequestEquipmentId = '';
       state.session = null;
       saveState();
       flash('You have been signed out.');
       navigate('login');
+    } else if (action === 'request-equipment') {
+      if (user?.role !== 'borrower') return;
+      const item = equipmentById(target.dataset.id);
+      if (!item || item.available < 1 || item.condition !== 'Good') {
+        flash('This equipment is no longer available.', 'error');
+        return;
+      }
+      pendingRequestEquipmentId = item.id;
+      selectedEquipmentId = '';
+      navigate('requests');
     } else if (action === 'view-equipment' || target.classList.contains('equipment-card')) {
       selectedEquipmentId = target.dataset.id || target.dataset.equipmentId;
       render();
       document.querySelector('.equipment-modal')?.focus();
     } else if (action === 'close-equipment' || (target.classList.contains('equipment-modal-backdrop') && event.target === target)) {
       closeEquipmentDetails();
+    } else if (action === 'view-ticket') {
+      const request = state.requests.find((item) => item.id === target.dataset.id && item.borrowerId === user?.id && ['Approved', 'Cancellation Pending', 'Rescheduling Pending', 'Extension Pending'].includes(item.status));
+      if (!request) return;
+      selectedTicketId = request.id;
+      render();
+      app.querySelector('.approval-ticket')?.focus();
+    } else if (action === 'remove-returned-request') {
+      const request = state.requests.find((item) => item.id === target.dataset.id && item.borrowerId === user?.id);
+      const transaction = request && state.transactions.find((item) => item.requestId === request.id);
+      if (user?.role !== 'borrower' || !request || transaction?.status !== 'Returned') return;
+      request.hiddenFromBorrowerHistory = true;
+      log('borrower_request_hidden', `Request #${request.number} removed from the borrower's history.`);
+      saveState();
+      flash('Returned request removed from your history. Administrative records are retained.');
+      render();
+    } else if (action === 'view-agreement') {
+      const request = state.requests.find((item) => item.id === target.dataset.id && ['Approved', 'Cancellation Pending', 'Rescheduling Pending', 'Extension Pending'].includes(item.status));
+      if (!request || user?.role !== 'admin') return;
+      selectedAgreementId = request.id;
+      render();
+      app.querySelector('.agreement-document')?.focus();
+    } else if (action === 'close-agreement' || (target.classList.contains('agreement-document-backdrop') && event.target === target)) {
+      selectedAgreementId = '';
+      render();
+      app.querySelector('[data-action="view-agreement"]')?.focus();
+    } else if (action === 'save-agreement-image') {
+      const request = state.requests.find((item) => item.id === (target.dataset.id || selectedAgreementId)
+        && ['Approved', 'Cancellation Pending', 'Rescheduling Pending', 'Extension Pending'].includes(item.status));
+      if (request && user?.role === 'admin') saveBorrowingAgreementImage(request);
+    } else if (action === 'close-ticket' || (target.classList.contains('approval-ticket-backdrop')
+      && !target.classList.contains('agreement-document-backdrop') && event.target === target)) {
+      selectedTicketId = '';
+      render();
+      app.querySelector('[data-action="view-ticket"]')?.focus();
+    } else if (action === 'save-ticket-image') {
+      const request = state.requests.find((item) => item.id === selectedTicketId && item.borrowerId === user?.id && ['Approved', 'Cancellation Pending', 'Rescheduling Pending', 'Extension Pending'].includes(item.status));
+      if (request && user?.role === 'borrower') saveApprovalTicketImage(request);
+    } else if (action === 'view-liability') {
+      const transaction = state.transactions.find((item) => item.id === target.dataset.id && item.lostItems?.length);
+      if (!transaction) return;
+      const request = state.requests.find((item) => item.id === transaction.requestId);
+      if (!request || (user?.role === 'borrower' && request.borrowerId !== user.id)
+        || (user?.role === 'staff' && !canManageRequest(user, request))) return;
+      selectedLiabilityId = transaction.id;
+      render();
+      app.querySelector('.liability-document')?.focus();
+    } else if (action === 'close-liability' || (target.classList.contains('liability-document-backdrop')
+      && !target.classList.contains('damage-document-backdrop') && event.target === target)) {
+      selectedLiabilityId = '';
+      render();
+      app.querySelector('[data-action="view-liability"]')?.focus();
+    } else if (action === 'print-liability') {
+      window.print();
+    } else if (action === 'view-damage-liability') {
+      const transaction = state.transactions.find((item) => item.id === target.dataset.id && item.damagedItems?.length);
+      if (!transaction) return;
+      const request = state.requests.find((item) => item.id === transaction.requestId);
+      if (!request || (user?.role === 'borrower' && request.borrowerId !== user.id)
+        || (user?.role === 'staff' && !canManageRequest(user, request))) return;
+      selectedDamageId = transaction.id;
+      render();
+      app.querySelector('.damage-liability-document')?.focus();
+    } else if (action === 'close-damage-liability' || (target.classList.contains('damage-document-backdrop') && event.target === target)) {
+      selectedDamageId = '';
+      render();
+      app.querySelector('[data-action="view-damage-liability"]')?.focus();
+    } else if (action === 'print-damage-liability') {
+      window.print();
     } else if (action === 'edit-equipment') {
-      if (user?.role !== 'admin') return;
+      const item = equipmentById(target.dataset.id);
+      if (!item || !canManageEquipment(user, item)) return;
       equipmentFilter.editId = target.dataset.id;
       selectedEquipmentId = '';
       render();
@@ -1034,9 +2169,9 @@
       equipmentFilter.editId = '';
       render();
     } else if (action === 'delete-equipment') {
-      if (user?.role !== 'admin') return;
+      if (!isStaff(user)) return;
       const item = equipmentById(target.dataset.id);
-      if (!item) return;
+      if (!item || !canManageEquipment(user, item)) return;
       if (state.requests.some((request) => request.items.some((entry) => entry.equipmentId === item.id))) {
         flash('Equipment with borrowing history cannot be deleted. Set its quantity to zero instead.', 'error');
       } else if (window.confirm(`Delete ${item.name} (${item.code})?`)) {
@@ -1077,6 +2212,21 @@
       saveState();
       flash('Notifications marked as read.');
       render();
+    } else if (action === 'view-notification') {
+      const notification = state.notifications.find((item) => item.id === target.dataset.id && item.userId === user?.id);
+      if (!notification) return;
+      if (!notification.read) {
+        notification.read = true;
+        log('notification_read', notification.message);
+        saveState();
+      }
+      selectedNotificationId = notification.id;
+      render();
+      app.querySelector('.notification-detail')?.focus();
+    } else if (action === 'close-notification' || (target.classList.contains('notification-detail-backdrop') && event.target === target)) {
+      selectedNotificationId = '';
+      render();
+      app.querySelector('[data-action="view-notification"]')?.focus();
     } else if (action === 'export') {
       exportReport();
     } else if (action === 'print') {
@@ -1107,16 +2257,45 @@
       const input = document.getElementById('equipment-search');
       input?.focus();
       input?.setSelectionRange(position, position);
+    } else if (event.target.id === 'transaction-search') {
+      const position = event.target.selectionStart;
+      transactionFilter.search = event.target.value;
+      render();
+      const input = document.getElementById('transaction-search');
+      input?.focus();
+      input?.setSelectionRange(position, position);
     }
   });
 
   app.addEventListener('change', (event) => {
     const target = event.target;
-    if (target.id === 'equipment-category') {
+    if (target.matches('select[name="equipment_id"]')) {
+      const quantity = target.closest('form')?.querySelector('input[name="quantity"]');
+      const maximum = Number(target.selectedOptions[0]?.dataset.remaining || 1);
+      if (quantity) {
+        quantity.max = String(maximum);
+        if (Number(quantity.value) > maximum) quantity.value = String(maximum);
+      }
+    } else if (target.id === 'equipment-category') {
       equipmentFilter.category = target.value;
       render();
     } else if (target.id === 'equipment-availability') {
       equipmentFilter.availability = target.value;
+      render();
+    } else if (target.id === 'request-status') {
+      requestFilter.status = target.value;
+      render();
+    } else if (target.id === 'transaction-status') {
+      transactionFilter.status = target.value;
+      render();
+    } else if (target.id === 'transaction-date-field') {
+      transactionFilter.dateField = target.value;
+      render();
+    } else if (target.id === 'transaction-date') {
+      transactionFilter.date = target.value;
+      render();
+    } else if (target.id === 'transaction-sort') {
+      transactionFilter.sort = target.value;
       render();
     } else if (target.matches('select[name="equipmentId[]"]')) {
       const selects = [...app.querySelectorAll('select[name="equipmentId[]"]')];
@@ -1152,6 +2331,53 @@
     else if (window.innerWidth <= 760 && sidebar?.classList.contains('open') && !sidebar.contains(event.target)) sidebar.classList.remove('open');
   });
   document.addEventListener('keydown', (event) => {
+    if (signOutConfirmOpen && event.key === 'Escape') {
+      event.preventDefault();
+      closeSignOutConfirmation();
+      return;
+    }
+    if (signOutConfirmOpen && event.key === 'Tab') {
+      const buttons = app.querySelectorAll('.signout-modal button:not(:disabled)');
+      const first = buttons[0];
+      const last = buttons[buttons.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+    if (event.key === 'Escape' && selectedTicketId) {
+      selectedTicketId = '';
+      render();
+      app.querySelector('[data-action="view-ticket"]')?.focus();
+      return;
+    }
+    if (event.key === 'Escape' && selectedAgreementId) {
+      selectedAgreementId = '';
+      render();
+      app.querySelector('[data-action="view-agreement"]')?.focus();
+      return;
+    }
+    if (event.key === 'Escape' && selectedLiabilityId) {
+      selectedLiabilityId = '';
+      render();
+      app.querySelector('[data-action="view-liability"]')?.focus();
+      return;
+    }
+    if (event.key === 'Escape' && selectedDamageId) {
+      selectedDamageId = '';
+      render();
+      app.querySelector('[data-action="view-damage-liability"]')?.focus();
+      return;
+    }
+    if (event.key === 'Escape' && selectedNotificationId) {
+      selectedNotificationId = '';
+      render();
+      app.querySelector('[data-action="view-notification"]')?.focus();
+      return;
+    }
     if (event.key === 'Escape' && selectedEquipmentId) {
       closeEquipmentDetails();
     }
@@ -1160,13 +2386,27 @@
   window.addEventListener('storage', (event) => {
     if (event.key === STORAGE_KEY) {
       state = loadState();
+      ensureReturnReminders();
       render();
     }
   });
+  const refreshDateDependentState = () => {
+    if (!state || nowDate() === lastReminderDate) return;
+    lastReminderDate = nowDate();
+    ensureReturnReminders();
+    render();
+  };
+  window.addEventListener('focus', refreshDateDependentState);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshDateDependentState();
+  });
+  window.setInterval(refreshDateDependentState, 60000);
 
   async function initialize() {
     state = loadState();
     if (await ensureDemoAccounts()) saveState();
+    ensureReturnReminders();
+    lastReminderDate = nowDate();
     render();
   }
 
