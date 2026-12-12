@@ -39,6 +39,8 @@ These are public demonstration credentials, not production accounts. Accounts ar
 - Local photographs for the seeded catalog items, with item-specific illustrations available as offline-safe fallbacks for custom or unavailable images.
 - Administrator equipment/category management and borrower account verification/activation.
 - Borrowing requests with purpose, dates, item quantities, acknowledgement, review/assignment, approval or rejection, release, and return inspections.
+- Approval-only request invoices (`CICS-YEAR-#####`) with administrator invoice search and borrower claim instructions.
+- Blank, downloadable request receipt and liability agreement PDFs for approved requests; borrowers complete them manually before claiming equipment.
 - Overdue monitoring, notifications, activity history, printable reports, and CSV export.
 - Responsive layouts for desktop and mobile.
 - Office-based inventory ownership across ComLab, Internet Lab, Robotics Lab, Faculty Office, and NetLab.

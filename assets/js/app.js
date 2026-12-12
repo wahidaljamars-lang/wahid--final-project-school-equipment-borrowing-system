@@ -54,6 +54,7 @@
   let state;
   let notice = null;
   let equipmentFilter = { search: '', category: 'all', availability: 'all' };
+  let requestFilter = { search: '' };
   let selectedAccountId = '';
   let selectedEquipmentId = '';
 
@@ -145,7 +146,18 @@
           };
         }) : fresh.equipment,
         categories: Array.isArray(parsed.categories) ? parsed.categories : fresh.categories,
-        requests: Array.isArray(parsed.requests) ? parsed.requests : [],
+        requests: Array.isArray(parsed.requests) ? parsed.requests.map((request) => {
+          const migrated = { ...request };
+          if (migrated.status === 'Approved' && !migrated.invoiceNumber) {
+            migrated.approvedAt = migrated.approvedAt || migrated.createdAt;
+            migrated.invoiceNumber = requestInvoiceNumber(migrated);
+          }
+          if (migrated.status !== 'Approved') {
+            delete migrated.invoiceNumber;
+            delete migrated.approvedAt;
+          }
+          return migrated;
+        }) : [],
         transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
         notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
         activities: Array.isArray(parsed.activities) ? parsed.activities : [],
@@ -320,6 +332,27 @@
     return `<span class="badge ${tone}">${encode(status)}</span>`;
   }
 
+  function requestInvoiceNumber(request) {
+    const year = new Date(request.approvedAt || request.createdAt).getFullYear();
+    return `CICS-${year}-${String(request.number).padStart(5, '0')}`;
+  }
+
+  function requestClaimGuide(request, user) {
+    if (request.status !== 'Approved' || user.role !== 'borrower' || request.borrowerId !== user.id) return '';
+    const itemRows = request.items.map((entry) => {
+      const item = equipmentById(entry.equipmentId);
+      const office = officeById(item?.officeId);
+      const officer = office?.inChargeId ? fullName(office.inChargeId) : 'Unassigned';
+      return `<tr><td>${encode(item?.name || 'Removed equipment')}</td><td>${encode(item?.code || '-')}</td><td>${entry.quantity}</td><td>${encode(office?.name || '-')}</td><td>${encode(officer)}</td></tr>`;
+    }).join('');
+    return `<section class="claim-guide" aria-label="Approved request claim guide">
+      <div class="claim-guide-heading"><div><b>Approved request invoice</b><strong>${encode(request.invoiceNumber)}</strong></div><span>Use this information to fill out the downloaded forms.</span></div>
+      <p>Print or download both forms, fill them in by hand, and present them with your valid school ID to the officer in charge when claiming the equipment.</p>
+      <div class="table-wrap"><table><thead><tr><th>Equipment</th><th>Code</th><th>Qty.</th><th>Office</th><th>Officer in charge</th></tr></thead><tbody>${itemRows}</tbody></table></div>
+      <div class="claim-dates"><span>Claim date: <b>${moneyDate(request.borrowDate)}</b></span><span>Return date: <b>${moneyDate(request.returnDate)}</b></span><span>Approved by: <b>${encode(fullName(request.reviewedBy))}</b></span></div>
+    </section>`;
+  }
+
   function requestItemsMarkup(request) {
     return (request.items || []).map((entry) => {
       const item = equipmentById(entry.equipmentId);
@@ -334,7 +367,7 @@
     const mayRelease = isStaff(user) && request.status === 'Approved' && !transaction && (user.role === 'admin' || request.assignedTo === user.id);
     const mayReconsider = isStaff(user) && request.status === 'Approved' && !transaction && (user.role === 'admin' || request.assignedTo === user.id);
     const approvedDocuments = request.status === 'Approved' && user.role === 'borrower' && request.borrowerId === user.id
-      ? `<div class="document-actions"><button class="button small secondary" data-action="download-document" data-request-id="${encode(request.id)}" data-document="receipt">Download request receipt PDF</button><button class="button small secondary" data-action="download-document" data-request-id="${encode(request.id)}" data-document="liability">Download liability agreement PDF</button></div>`
+      ? `<div class="document-actions"><button class="button small secondary" data-action="download-document" data-request-id="${encode(request.id)}" data-document="receipt">Download blank request receipt PDF</button><button class="button small secondary" data-action="download-document" data-request-id="${encode(request.id)}" data-document="liability">Download blank liability agreement PDF</button></div>`
       : '';
     const borrowerActions = user.role === 'borrower' && request.borrowerId === user.id
       ? `<div class="request-actions">
@@ -345,7 +378,7 @@
       : '';
     return `<article class="request-card">
       <div>
-        <div class="request-title"><div><span class="request-id">REQ-${String(request.number).padStart(4, '0')}</span><h3>${encode(fullName(request.borrowerId))}</h3></div>${badge(request.status)}</div>
+        <div class="request-title"><div><span class="request-id">${request.invoiceNumber ? `Invoice ${encode(request.invoiceNumber)}` : `Request #${String(request.number).padStart(4, '0')}`}</span><h3>${encode(fullName(request.borrowerId))}</h3></div>${badge(request.status)}</div>
         <p class="request-sub">${encode(state.users.find((item) => item.id === request.borrowerId)?.email || '')} · Submitted ${new Date(request.createdAt).toLocaleDateString()}</p>
         <p class="request-purpose">${encode(request.purpose)}</p>
         <div class="request-items-inline">${requestItemsMarkup(request)}</div>
@@ -353,6 +386,7 @@
         ${request.rejectionReason ? `<p class="reject-reason">Reason: ${encode(request.rejectionReason)}</p>` : ''}
         ${request.availabilityDate || request.availabilityUnknown ? `<p class="availability-note">${request.availabilityUnknown ? 'Estimated availability: To be announced.' : `Estimated availability: ${moneyDate(request.availabilityDate)}.`}</p>` : ''}
         ${transaction ? `<p class="request-sub">Released ${new Date(transaction.releasedAt).toLocaleDateString()} · ${transaction.status === 'Returned' ? `Returned ${new Date(transaction.returnedAt).toLocaleDateString()} (${encode(transaction.condition)})` : 'Currently borrowed'}</p>` : ''}
+        ${requestClaimGuide(request, user)}
         ${approvedDocuments}
       </div>
       ${borrowerActions}
@@ -631,7 +665,21 @@
   function requestsPage(user) {
     const borrower = user.role === 'borrower';
     const statusPriority = { Pending: 0, Approved: 1, Rejected: 2 };
+    const query = requestFilter.search.trim().toLowerCase();
     const requests = state.requests.filter((item) => borrower ? item.borrowerId === user.id : user.role === 'staff' ? item.assignedTo === user.id : true)
+      .filter((item) => {
+        if (!query) return true;
+        const borrowerAccount = state.users.find((account) => account.id === item.borrowerId);
+        const equipment = item.items.map((entry) => equipmentById(entry.equipmentId)).filter(Boolean);
+        return [
+          item.invoiceNumber,
+          `REQ-${String(item.number).padStart(4, '0')}`,
+          String(item.number),
+          borrowerAccount?.name,
+          borrowerAccount?.email,
+          ...equipment.flatMap((entry) => [entry.name, entry.code])
+        ].some((value) => String(value || '').toLowerCase().includes(query));
+      })
       .sort((a, b) => (statusPriority[a.status] ?? 9) - (statusPriority[b.status] ?? 9) || b.createdAt.localeCompare(a.createdAt));
     const form = borrower ? `<section class="panel"><div class="panel-heading"><div><h2>New borrowing request</h2><p>Requests are restricted to CICS equipment. Approval is required before release.</p></div></div>
       ${user.verified ? `<form data-action="request-create" class="form-stack request-form">
@@ -643,8 +691,9 @@
         <label class="checkbox-label"><input type="checkbox" name="acknowledgement" required><span>I accept responsibility for the equipment and will return it in the recorded condition by the expected date.</span></label>
         <button class="button primary">Submit request</button>
       </form>` : '<div class="alert error">Your CICS affiliation must be verified by an administrator before you can submit a request.</div>'}</section>` : '';
+    const search = !borrower ? `<div class="filter-bar"><label class="search-box"><span>⌕</span><input id="request-search" type="search" placeholder="Search invoice, request, borrower, or equipment…" value="${encode(requestFilter.search)}"></label></div>` : '';
     return `${pageHeading(borrower ? 'Your activity' : 'Review and fulfill', 'Borrowing requests', borrower ? 'Submit requests and follow their approval status.' : 'Review requests and coordinate equipment release.')}
-      ${form}<section class="panel"><div class="panel-heading"><div><h2>${borrower ? 'Request history' : 'All requests'}</h2><p>${requests.length} request${requests.length === 1 ? '' : 's'}</p></div></div><div class="request-list">${requests.length ? requests.map((request) => requestCard(request, user)).join('') : '<div class="empty-state">No borrowing requests yet.</div>'}</div></section>`;
+      ${form}<section class="panel"><div class="panel-heading"><div><h2>${borrower ? 'Request history' : 'All requests'}</h2><p>${requests.length} request${requests.length === 1 ? '' : 's'}</p></div></div>${search}<div class="request-list">${requests.length ? requests.map((request) => requestCard(request, user)).join('') : '<div class="empty-state">No borrowing requests match your search.</div>'}</div></section>`;
   }
 
   function tomorrowDate() {
@@ -1087,6 +1136,8 @@
         request.reviewedBy = user.id;
         request.rejectionReason = decision === 'Rejected' ? reason : '';
         if (decision === 'Rejected') {
+          delete request.invoiceNumber;
+          delete request.approvedAt;
           request.availabilityDate = availabilityUnknown ? '' : availabilityDate;
           request.availabilityUnknown = availabilityUnknown;
           const availabilityText = availabilityUnknown
@@ -1094,6 +1145,8 @@
             : availabilityDate ? `Estimated availability: ${moneyDate(availabilityDate)}.` : 'No estimated availability date was provided.';
           notify(request.borrowerId, `Your request #${request.number} was rejected: ${reason} ${availabilityText}`);
         } else {
+          request.approvedAt = new Date().toISOString();
+          request.invoiceNumber = requestInvoiceNumber(request);
           notify(request.borrowerId, `Your request #${request.number} was approved.`);
         }
         log(`request_${decision.toLowerCase()}`, `Request #${request.number}${decision === 'Rejected' ? `: ${reason}` : ''}`);
@@ -1113,6 +1166,8 @@
         request.status = 'Rejected';
         request.reviewedBy = user.id;
         request.rejectionReason = reason;
+        delete request.invoiceNumber;
+        delete request.approvedAt;
         request.availabilityDate = availabilityUnknown ? '' : availabilityDate;
         request.availabilityUnknown = availabilityUnknown;
         const availabilityText = availabilityUnknown
@@ -1268,46 +1323,27 @@
     URL.revokeObjectURL(url);
   }
 
-  function pdfAscii(value) {
+  function pdfEscape(value) {
     return String(value ?? '')
       .replace(/[‘’]/g, "'")
       .replace(/[“”]/g, '"')
       .replace(/[–—]/g, '-')
-      .replace(/[^\x20-\x7E]/g, '?');
+      .replace(/[^\x20-\x7E]/g, '?')
+      .replace(/\\/g, '\\\\')
+      .replace(/\(/g, '\\(')
+      .replace(/\)/g, '\\)');
   }
 
-  function pdfEscape(value) {
-    return pdfAscii(value).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
-  }
-
-  function wrapPdfText(value, limit) {
-    const words = pdfAscii(value).split(/\s+/).filter(Boolean);
-    const lines = [];
-    let line = '';
-    words.forEach((word) => {
-      if (!line) line = word;
-      else if (`${line} ${word}`.length <= limit) line += ` ${word}`;
-      else {
-        lines.push(line);
-        line = word;
-      }
-    });
-    if (line) lines.push(line);
-    return lines.length ? lines : [''];
+  function pdfTextCommand(text, x, y, size = 10, bold = false) {
+    return `BT /${bold ? 'F2' : 'F1'} ${size} Tf 1 0 0 1 ${x} ${y} Tm (${pdfEscape(text)}) Tj ET`;
   }
 
   function createPdf(lines) {
-    const commands = ['BT', '/F1 10 Tf', '50 790 Td', '12 TL'];
-    let first = true;
+    const commands = ['0.2 0.2 0.2 rg'];
     lines.forEach((line) => {
-      const size = line.size || 10;
-      const font = line.bold ? 'F2' : 'F1';
-      if (!first) commands.push('T*');
-      commands.push(`/${font} ${size} Tf`);
-      commands.push(`(${pdfEscape(line.text || '')}) Tj`);
-      first = false;
+      if (line.rule) commands.push(`${line.x1} ${line.y1} m ${line.x2} ${line.y2} l S`);
+      else commands.push(pdfTextCommand(line.text || '', line.x || 50, line.y || 790, line.size || 10, line.bold));
     });
-    commands.push('ET');
     const stream = commands.join('\n');
     const objects = [
       '<< /Type /Catalog /Pages 2 0 R >>',
@@ -1332,73 +1368,78 @@
     return pdf;
   }
 
-  function requestDocumentLines(request, documentType) {
-    const borrower = state.users.find((item) => item.id === request.borrowerId);
-    const items = request.items.map((entry, index) => {
-      const item = equipmentById(entry.equipmentId);
-      const office = officeById(item?.officeId);
-      const officer = office?.inChargeId ? fullName(office.inChargeId) : 'Unassigned';
-      return { index: index + 1, item, office, officer, quantity: entry.quantity };
-    });
-    if (documentType === 'receipt') {
-      const lines = [
-        { text: 'ZAMBOANGA PENINSULA POLYTECHNIC STATE UNIVERSITY', size: 15, bold: true },
-        { text: 'College of Information and Computer Sciences', size: 11, bold: true },
-        { text: 'EQUIPMENT BORROW REQUEST RECEIPT', size: 15, bold: true },
-        { text: 'Proof of Borrow Request - Present this slip when claiming equipment', size: 9 },
-        { text: `Control No.: REQ-${String(request.number).padStart(4, '0')}` },
-        { text: `Borrower: ${borrower?.name || 'Unknown borrower'}`, bold: true },
-        { text: 'EQUIPMENT REQUESTED', size: 11, bold: true },
-        { text: 'No.  Equipment / Description             Code        Office        Officer in Charge' }
-      ];
-      items.forEach(({ index, item, office, officer, quantity }) => {
-        lines.push({ text: `${index}. ${item?.name || 'Removed equipment'} (x${quantity}) | ${item?.code || '-'} | ${office?.name || '-'} | ${officer}` });
-      });
-      lines.push(
-        { text: 'SCHEDULE', size: 11, bold: true },
-        { text: `Date of Claim: ${moneyDate(request.borrowDate)}     Date of Return: ${moneyDate(request.returnDate)}` },
-        { text: 'APPROVAL', size: 11, bold: true },
-        { text: `Borrower Signature: ____________________   Officer in Charge: ____________________` },
-        { text: 'NOTES', size: 11, bold: true },
-        { text: '1. This receipt proves that a request was filed. It is not a guarantee of release.' },
-        { text: '2. Present this receipt and a valid school ID to the Officer in Charge.' },
-        { text: '3. Sign the Equipment Borrower Liability Agreement before release.' },
-        { text: '4. Return the equipment on or before the date stated above.' }
-      );
-      return lines;
-    }
+  function pdfRule(x1, y1, x2, y2) {
+    return { rule: true, x1, y1, x2, y2 };
+  }
 
-    const terms = [
-      'The Borrower acknowledges receipt of the equipment listed above, in the stated quantity, in good working condition, and agrees to use it only for official or academic purposes and only within the purpose stated at the time of borrowing.',
-      'The Borrower shall take full responsibility for the equipment from the date of claim until it is returned to and accepted by the Officer in Charge.',
-      'In case of loss, theft, damage, or malfunction caused by misuse, negligence, or failure to exercise due care, the Borrower shall repair or replace the equipment or pay its full replacement or repair cost.',
-      'The Borrower shall report any loss, damage, or defect to the Officer in Charge immediately and within twenty-four hours of discovery.',
-      'The equipment shall not be lent, transferred, or sub-leased to another person, nor taken outside the campus without written permission.',
-      'The Borrower shall return the equipment with all accessories by the date stated below.',
-      'The Borrower shall not open, alter, repair, modify, or install unauthorized software without approval.',
-      'The Borrower holds the University and College free from claims arising from the Borrower\'s use of the equipment.'
-    ];
+  function requestDocumentLines(documentType) {
+    const receipt = documentType === 'receipt';
     const lines = [
-      { text: 'ZAMBOANGA PENINSULA POLYTECHNIC STATE UNIVERSITY', size: 15, bold: true },
-      { text: 'College of Information and Computer Sciences', size: 11, bold: true },
-      { text: 'EQUIPMENT BORROWER LIABILITY AGREEMENT', size: 15, bold: true },
-      { text: `Control No.: REQ-${String(request.number).padStart(4, '0')}` },
-      { text: 'EQUIPMENT BORROWED', size: 11, bold: true },
-      { text: 'Equipment / Code / Quantity / Office / Officer in Charge' }
+      { text: 'ZAMBOANGA PENINSULA POLYTECHNIC STATE UNIVERSITY', x: 72, y: 795, size: 13, bold: true },
+      { text: 'R.T. Lim Boulevard, Baliwasan, Zamboanga City, 7000, Philippines', x: 128, y: 779, size: 8 },
+      { text: 'College of Information and Computer Sciences', x: 150, y: 764, size: 11, bold: true },
+      pdfRule(50, 744, 545, 744),
+      { text: receipt ? 'EQUIPMENT BORROW REQUEST RECEIPT' : 'EQUIPMENT BORROWER LIABILITY AGREEMENT', x: 132, y: 715, size: 15, bold: true },
+      { text: receipt ? 'Proof of Borrow Request - Present this slip when claiming the equipment' : 'Request Invoice No.: ______________________', x: receipt ? 115 : 300, y: 698, size: 9 },
+      { text: receipt ? 'Request Invoice No.: ______________________' : '', x: 50, y: 670, size: 10 }
     ];
-    items.forEach(({ item, office, officer, quantity }) => {
-      lines.push({ text: `${item?.name || 'Removed equipment'} / ${item?.code || '-'} / ${quantity} / ${office?.name || '-'} / ${officer}` });
-    });
-    lines.push({ text: 'TERMS AND CONDITIONS', size: 11, bold: true });
-    terms.forEach((term, index) => {
-      wrapPdfText(`${index + 1}. ${term}`, 86).forEach((text) => lines.push({ text, size: 9 }));
-    });
-    lines.push(
-      { text: 'BORROWER', size: 11, bold: true },
-      { text: `Full Name: ${borrower?.name || 'Unknown borrower'}` },
-      { text: 'Signature: ______________________________' },
-      { text: `Date of Claim: ${moneyDate(request.borrowDate)}     Date of Return: ${moneyDate(request.returnDate)}` }
-    );
+    if (receipt) {
+      lines.push(
+        { text: 'BORROWER', x: 50, y: 640, size: 11, bold: true },
+        pdfRule(50, 612, 545, 612),
+        { text: 'Full Name of Borrower', x: 245, y: 598, size: 9 },
+        { text: 'EQUIPMENT REQUESTED', x: 50, y: 570, size: 11, bold: true },
+        pdfRule(50, 542, 545, 542), pdfRule(50, 492, 545, 492),
+        pdfRule(50, 442, 545, 442), pdfRule(50, 392, 545, 392),
+        pdfRule(50, 542, 50, 392), pdfRule(545, 542, 545, 392),
+        { text: 'Equipment', x: 65, y: 525, size: 9, bold: true },
+        { text: 'Code', x: 245, y: 525, size: 9, bold: true },
+        { text: 'Qty.', x: 315, y: 525, size: 9, bold: true },
+        { text: 'Office', x: 370, y: 525, size: 9, bold: true },
+        { text: 'Officer in Charge', x: 440, y: 525, size: 9, bold: true },
+        { text: 'SCHEDULE', x: 50, y: 360, size: 11, bold: true },
+        pdfRule(50, 329, 265, 329), pdfRule(330, 329, 545, 329),
+        { text: 'Date of Claim', x: 116, y: 314, size: 9 },
+        { text: 'Date of Return', x: 395, y: 314, size: 9 },
+        { text: 'APPROVAL', x: 50, y: 286, size: 11, bold: true },
+        pdfRule(50, 255, 265, 255), pdfRule(330, 255, 545, 255),
+        { text: 'Borrower Signature', x: 105, y: 240, size: 9 },
+        { text: 'Officer in Charge', x: 380, y: 240, size: 9 },
+        { text: 'NOTES', x: 50, y: 210, size: 11, bold: true },
+        { text: '1. Write the Request Invoice No. on both forms.', x: 50, y: 192, size: 8 },
+        { text: '2. Present this receipt and a valid school ID when claiming the equipment.', x: 50, y: 178, size: 8 },
+        { text: '3. Sign the Liability Agreement before the equipment is released.', x: 50, y: 164, size: 8 },
+        { text: '4. Return the equipment on or before the stated date.', x: 50, y: 150, size: 8 }
+      );
+    } else {
+      lines.push(
+        { text: 'EQUIPMENT BORROWED', x: 50, y: 640, size: 11, bold: true },
+        pdfRule(50, 612, 545, 612), pdfRule(50, 562, 545, 562),
+        pdfRule(50, 612, 50, 562), pdfRule(545, 612, 545, 562),
+        { text: 'Equipment', x: 65, y: 595, size: 9, bold: true },
+        { text: 'Code', x: 245, y: 595, size: 9, bold: true },
+        { text: 'Qty.', x: 315, y: 595, size: 9, bold: true },
+        { text: 'Office', x: 370, y: 595, size: 9, bold: true },
+        { text: 'Officer', x: 450, y: 595, size: 9, bold: true },
+        { text: 'TERMS AND CONDITIONS', x: 50, y: 535, size: 11, bold: true },
+        { text: 'By signing below, the Borrower agrees to the following:', x: 50, y: 518, size: 9 },
+        { text: '1. Use the equipment only for official or academic purposes.', x: 50, y: 498, size: 8 },
+        { text: '2. Take full responsibility from claim until accepted on return.', x: 50, y: 484, size: 8 },
+        { text: '3. Repair or replace lost, damaged, or misused equipment.', x: 50, y: 470, size: 8 },
+        { text: '4. Report loss, damage, or defects within 24 hours.', x: 50, y: 456, size: 8 },
+        { text: '5. Do not lend or transfer equipment without permission.', x: 50, y: 442, size: 8 },
+        { text: '6. Return all equipment and accessories by the stated date.', x: 50, y: 428, size: 8 },
+        { text: '7. Do not alter or modify equipment without approval.', x: 50, y: 414, size: 8 },
+        { text: '8. Hold the University and College free from claims arising from use.', x: 50, y: 400, size: 8 },
+        { text: 'BORROWER', x: 50, y: 365, size: 11, bold: true },
+        pdfRule(50, 337, 545, 337), pdfRule(50, 305, 545, 305),
+        { text: 'Full Name of Borrower', x: 245, y: 322, size: 9 },
+        { text: 'Signature', x: 275, y: 290, size: 9 },
+        pdfRule(50, 270, 265, 270), pdfRule(330, 270, 545, 270),
+        { text: 'Date of Claim', x: 116, y: 255, size: 9 },
+        { text: 'Date of Return', x: 395, y: 255, size: 9 }
+      );
+    }
     return lines;
   }
 
@@ -1406,12 +1447,12 @@
     const request = state.requests.find((item) => item.id === requestId);
     if (!request || request.status !== 'Approved') throw new Error('Documents are available only for approved requests.');
     const isReceipt = documentType === 'receipt';
-    const pdf = createPdf(requestDocumentLines(request, documentType));
+    const pdf = createPdf(requestDocumentLines(documentType));
     const blob = new Blob([pdf], { type: 'application/pdf' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `CICS_${isReceipt ? 'Borrow_Request_Receipt' : 'Borrower_Liability_Agreement'}_REQ-${String(request.number).padStart(4, '0')}.pdf`;
+    link.download = `CICS_${isReceipt ? 'Borrow_Request_Receipt' : 'Borrower_Liability_Agreement'}_${request.invoiceNumber}.pdf`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -1556,6 +1597,13 @@
       equipmentFilter.search = event.target.value;
       render();
       const input = document.getElementById('equipment-search');
+      input?.focus();
+      input?.setSelectionRange(position, position);
+    } else if (event.target.id === 'request-search') {
+      const position = event.target.selectionStart;
+      requestFilter.search = event.target.value;
+      render();
+      const input = document.getElementById('request-search');
       input?.focus();
       input?.setSelectionRange(position, position);
     }
