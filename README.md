@@ -43,7 +43,8 @@ These are public demonstration credentials, not production accounts. Accounts ar
 - Office administrator/in-charge assignment and office-specific transaction access.
 - Equipment accessibility controls, a 7-day standard borrowing limit, cancellation/rescheduling, extensions, and admin review.
 - Automatic printer appointment assignment within the selected CICS office.
-- Damage reports with optional photographic evidence and return inspection records.
+- Borrower incident reports for lost or damaged equipment and missing parts/accessories, linked to the borrowing transaction with optional photo evidence.
+- Incident clearance workflow: pending investigation, assessment, policy-approved resolution, borrower action/evidence, administrator verification, and official closure. Open incident cases block return completion, and reports never automatically impose a fine, payment, or replacement.
 - Editable user profiles, visible logout controls, larger interface typography, and administrator office-handler assignment.
 
 ## Data and security limitations
@@ -51,6 +52,7 @@ These are public demonstration credentials, not production accounts. Accounts ar
 - All records and the current session are stored in the browser's LocalStorage. They are local to that browser profile/device and are not shared with other users or synchronized to a central system. Clearing browser site data deletes the records.
 - Office-level access boundaries are enforced in the client-side demo only; they are not a security boundary and do not provide secure multi-user access without a server.
 - Uploaded equipment pictures are resized and stored in LocalStorage; choose JPG, PNG, or WebP files up to 10 MB. Browser storage limits still apply.
+- Incident reports and their evidence are also stored in LocalStorage and linked to the borrowing history. Incident decisions are administrative records only; enforceable accountability actions must follow the university's official policies and approval process.
 - Passwords are salted and hashed with the browser Web Crypto API, but this is a local demonstration, not production authentication. Anyone with access to the browser profile or developer tools can inspect or alter the data, and client-side roles are not a security boundary.
 - Borrower affiliation is supplied by the user. Administrator verification is a manual workflow and does not connect to a ZPPSU identity directory.
 - This system is scoped to the College of Information and Computer Sciences (CICS) at ZPPSU. It does not manage borrowers or inventory from other colleges or departments.

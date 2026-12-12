@@ -142,6 +142,7 @@
       activities: [],
       printerAppointments: [],
       damageReports: [],
+      incidents: [],
       session: null,
       nextRequest: 1
     };
@@ -176,6 +177,19 @@
         }
         return migrated;
       }) : [];
+      const savedIncidents = Array.isArray(parsed.incidents) ? parsed.incidents : [];
+      const savedIncidentIds = new Set(savedIncidents.map((incident) => incident.id));
+      const migratedLegacyIncidents = Array.isArray(parsed.requests) ? parsed.requests.flatMap((request) =>
+        (request.damageReports || []).filter((report) => !savedIncidentIds.has(report.id)).map((report) => ({
+          ...report,
+          id: report.id || uid('incident'),
+          requestId: request.id,
+          transactionId: (Array.isArray(parsed.transactions) ? parsed.transactions : []).find((item) => item.requestId === request.id)?.id || '',
+          borrowerId: request.borrowerId,
+          type: 'Damaged',
+          occurredAt: String(report.reportedAt || request.createdAt || nowDate()).slice(0, 10),
+          status: report.status === 'Rejected' ? 'Rejected' : 'Pending Investigation'
+        }))) : [];
       return {
         ...fresh,
         ...parsed,
@@ -212,6 +226,7 @@
         activities: Array.isArray(parsed.activities) ? parsed.activities : [],
         printerAppointments: Array.isArray(parsed.printerAppointments) ? parsed.printerAppointments : [],
         damageReports: Array.isArray(parsed.damageReports) ? parsed.damageReports : [],
+        incidents: [...migratedLegacyIncidents, ...savedIncidents],
         nextRequest: Math.max(Number(parsed.nextRequest) || 1, highestRequestNumber + 1)
       };
     } catch (error) {
@@ -528,29 +543,77 @@
     </article>`).join('')}${history}${auditMarkup}</section>`;
   }
 
+  const incidentOpen = (incident) => !['Closed', 'Rejected'].includes(incident.status);
+
+  function incidentCaseMarkup(incident, user) {
+    const request = state.requests.find((item) => item.id === incident.requestId);
+    const transaction = state.transactions.find((item) => item.id === incident.transactionId);
+    const item = equipmentById(incident.equipmentId);
+    const staffCanManage = isStaff(user) && request && canManageRequest(user, request);
+    const borrowerCanAct = user.role === 'borrower' && incident.borrowerId === user.id;
+    const incidentType = incident.type === 'Missing parts/accessories' ? 'Missing parts / accessories' : incident.type;
+    return `<article class="incident-card">
+      <header><div><b>REQ-${String(request?.number || '').padStart(4, '0')} · ${encode(item?.name || 'Removed equipment')} × ${incident.quantity}</b>
+        <p>${encode(incidentType)} · Occurred ${moneyDate(incident.occurredAt)} · Reported ${new Date(incident.reportedAt).toLocaleString()}</p></div>${badge(incident.status)}</header>
+      <p>${encode(incident.description)}</p>
+      ${incident.missingComponents ? `<p><b>Missing components:</b> ${encode(incident.missingComponents)}</p>` : ''}
+      ${incident.imageData ? `<img class="incident-evidence" src="${encode(incident.imageData)}" alt="Evidence attached to incident report">` : ''}
+      ${incident.assessment ? `<p><b>Assessment:</b> ${encode(incident.assessment)}</p>` : ''}
+      ${incident.resolutionType ? `<p><b>Resolution type:</b> ${encode(incident.resolutionType)}</p>` : ''}
+      ${incident.resolution ? `<p><b>Approved resolution:</b> ${encode(incident.resolution)}</p>` : ''}
+      ${incident.actionCompleted ? `<p><b>Borrower action:</b> ${encode(incident.actionCompleted)}</p>` : ''}
+      ${incident.actionEvidence ? `<img class="incident-evidence" src="${encode(incident.actionEvidence)}" alt="Evidence submitted for completed action">` : ''}
+      ${incident.verificationNotes ? `<p><b>Verification:</b> ${encode(incident.verificationNotes)}</p>` : ''}
+      ${incident.closedAt ? `<small>Closed ${new Date(incident.closedAt).toLocaleString()} by ${encode(fullName(incident.closedBy))}</small>` : ''}
+      ${borrowerCanAct && incident.status === 'Awaiting Student Action' ? `<form data-action="incident-student-action" class="form-stack incident-form">
+        <input type="hidden" name="incident_id" value="${encode(incident.id)}">
+        <label>Describe the approved action you completed<textarea name="actionCompleted" rows="2" maxlength="1000" required></textarea></label>
+        <label>Completion evidence (optional)<input type="file" name="actionEvidence" accept="image/jpeg,image/png,image/webp"><small class="field-help">JPG, PNG, or WebP, up to 10 MB before compression.</small></label>
+        <button class="button primary">Submit for administrator verification</button></form>` : ''}
+      ${staffCanManage && incident.status === 'Pending Investigation' ? `<form data-action="incident-start-assessment" class="incident-actions"><input type="hidden" name="incident_id" value="${encode(incident.id)}"><button class="button small primary">Start assessment</button></form>` : ''}
+      ${staffCanManage && incident.status === 'Under Assessment' ? `<form data-action="incident-assign-resolution" class="form-stack incident-form">
+        <input type="hidden" name="incident_id" value="${encode(incident.id)}">
+        <label>Assessment notes<textarea name="assessment" rows="2" maxlength="1000" required>${encode(incident.assessment || '')}</textarea></label>
+        <label>Resolution type<select name="resolutionType" required><option value="">Select an approved action</option>${['Repair', 'Replacement', 'Recovery', 'Referral under school policy', 'Other / no student action'].map((type) => `<option ${incident.resolutionType === type ? 'selected' : ''}>${type}</option>`).join('')}</select></label>
+        <label>Approved resolution<textarea name="resolution" rows="2" maxlength="1000" placeholder="Record the action approved under school policy. Do not assign an automatic fine or replacement." required>${encode(incident.resolution || '')}</textarea></label>
+        <div class="incident-actions"><button class="button small primary" name="decision" value="Awaiting Student Action">Assign student action</button><button class="button small secondary" name="decision" value="Resolved">Resolve without student action</button></div></form>` : ''}
+      ${staffCanManage && incident.status === 'Awaiting Verification' ? `<form data-action="incident-verify" class="form-stack incident-form">
+        <input type="hidden" name="incident_id" value="${encode(incident.id)}">
+        <label>Verification notes (optional)<textarea name="verificationNotes" rows="2" maxlength="1000"></textarea></label>
+        <button class="button small primary">Verify completion and resolve</button></form>` : ''}
+      ${staffCanManage && incident.status === 'Resolved' ? `<form data-action="incident-close" class="incident-actions"><input type="hidden" name="incident_id" value="${encode(incident.id)}"><button class="button small primary">Close incident</button></form>` : ''}
+      ${transaction?.status === 'Clearance Pending' ? '<p class="incident-clearance-note">The physical return is recorded; this transaction remains pending until every incident is cleared.</p>' : ''}
+    </article>`;
+  }
+
   function damageReportWorkflow(request, transaction, user) {
-    const reports = request.damageReports || [];
-    const pending = reports.filter((report) => report.status === 'Pending');
-    const history = reports.length ? `<div class="damage-report-history">${reports.map((report) => {
-      const item = equipmentById(report.equipmentId);
-      return `<article><p><b>${encode(item?.name || 'Removed equipment')} × ${report.quantity}</b> · ${encode(report.status)}</p><p>${encode(report.description)}</p><small>Reported ${new Date(report.reportedAt).toLocaleString()}</small>${report.imageData ? `<img src="${encode(report.imageData)}" alt="Photo attached to damage report">` : ''}${report.reviewReason ? `<p>Administrator note: ${encode(report.reviewReason)}</p>` : ''}</article>`;
-    }).join('')}</div>` : '';
-    if (user.role === 'borrower' && transaction?.status === 'Borrowed' && request.borrowerId === user.id) {
-      const reportedByItem = new Map();
-      reports.forEach((report) => reportedByItem.set(report.equipmentId, (reportedByItem.get(report.equipmentId) || 0) + report.quantity));
-      const availableItems = request.items.filter((entry) => entry.quantity > (reportedByItem.get(entry.equipmentId) || 0));
-      return `<details class="modification-panel damage-report-panel"><summary>Report equipment damage</summary>${history}${availableItems.length ? `<form data-action="student-damage-report" class="form-stack modification-form">
-        <input type="hidden" name="request_id" value="${encode(request.id)}">
-        <label>Equipment<select name="equipmentId" required>${availableItems.map((entry) => `<option value="${encode(entry.equipmentId)}">${encode(equipmentById(entry.equipmentId)?.name || 'Removed equipment')} (up to ${entry.quantity - (reportedByItem.get(entry.equipmentId) || 0)})</option>`).join('')}</select></label>
-        <label>Quantity<input type="number" name="quantity" min="1" max="${Math.max(...availableItems.map((entry) => entry.quantity - (reportedByItem.get(entry.equipmentId) || 0)))}" value="1" required></label>
-        <label>Describe the damage<textarea name="description" rows="3" maxlength="1000" required></textarea></label>
-        <label>Supporting photo (optional)<input type="file" name="imageFile" accept="image/jpeg,image/png,image/webp"><small class="field-help">JPG, PNG, or WebP, up to 10 MB before compression.</small></label>
-        <button class="button secondary">Submit damage report</button></form>` : '<p class="request-sub">All requested item quantities already have a damage report.</p>'}</details>`;
+    const incidents = state.incidents.filter((incident) => incident.requestId === request.id);
+    const history = incidents.length
+      ? `<div class="incident-list">${incidents.map((incident) => incidentCaseMarkup(incident, user)).join('')}</div>`
+      : '';
+    if (user.role !== 'borrower' || request.borrowerId !== user.id || transaction?.status !== 'Borrowed') {
+      return history ? `<section class="modification-panel incident-panel"><h4>Incident accountability</h4>${history}</section>` : '';
     }
-    if (!isStaff(user) || !canManageRequest(user, request) || !pending.length) return history ? `<section class="modification-panel">${history}</section>` : '';
-    return `<section class="modification-panel damage-report-panel"><h4>Student damage reports</h4>${pending.map((report) => `<article class="modification-review"><p><b>${encode(equipmentById(report.equipmentId)?.name || 'Removed equipment')} × ${report.quantity}</b> · Reported ${new Date(report.reportedAt).toLocaleString()}</p><p>${encode(report.description)}</p>${report.imageData ? `<img src="${encode(report.imageData)}" alt="Photo attached to damage report">` : ''}
-      <form data-action="review-damage-report" class="form-stack review-form"><input type="hidden" name="request_id" value="${encode(request.id)}"><input type="hidden" name="report_id" value="${encode(report.id)}"><input name="reviewReason" placeholder="Administrator note / reason" aria-label="Administrator note or rejection reason" maxlength="500"><button class="button small primary" name="decision" value="Reviewed">Mark reviewed</button><button class="button small danger-outline" name="decision" value="Rejected">Reject</button></form>
-    </article>`).join('')}${history}</section>`;
+    const reportedQuantities = new Map();
+    incidents.filter(incidentOpen).forEach((incident) => {
+      reportedQuantities.set(incident.equipmentId, (reportedQuantities.get(incident.equipmentId) || 0) + incident.quantity);
+    });
+    const availableItems = request.items.filter((entry) => entry.quantity > (reportedQuantities.get(entry.equipmentId) || 0));
+    return `<section class="modification-panel incident-panel"><h4>Incident accountability</h4>
+      <p class="request-sub">Report lost, damaged, or missing equipment promptly. For damage, contact the assigned office and bring the equipment in for inspection. Reporting does not close your borrowing transaction; the administrator must assess and clear the case.</p>
+      ${history}
+      ${availableItems.length ? `<form data-action="incident-report" class="form-stack incident-form">
+        <input type="hidden" name="request_id" value="${encode(request.id)}">
+        <label>Incident type<select name="type" required><option>Lost</option><option>Damaged</option><option>Missing parts/accessories</option></select></label>
+        <label>Equipment<select name="equipmentId" required>${availableItems.map((entry) => `<option value="${encode(entry.equipmentId)}">${encode(equipmentById(entry.equipmentId)?.name || 'Removed equipment')} (up to ${entry.quantity - (reportedQuantities.get(entry.equipmentId) || 0)})</option>`).join('')}</select></label>
+        <label>Quantity<input type="number" name="quantity" min="1" max="${Math.max(...availableItems.map((entry) => entry.quantity - (reportedQuantities.get(entry.equipmentId) || 0)))}" value="1" required></label>
+        <label>Date incident occurred<input type="date" name="occurredAt" max="${nowDate()}" value="${nowDate()}" required></label>
+        <label>Explain what happened<textarea name="description" rows="3" maxlength="1000" required></textarea></label>
+        <label>Missing parts / accessories (if applicable)<input name="missingComponents" maxlength="500" placeholder="Identify missing components and when last accounted for"></label>
+        <label>Supporting photo (optional)<input type="file" name="imageFile" accept="image/jpeg,image/png,image/webp"><small class="field-help">For damage reports, photos are encouraged. JPG, PNG, or WebP, up to 10 MB before compression.</small></label>
+        <p class="incident-policy-note">Any repair, replacement, recovery, or other action is decided by the authorized office under school policy. This report does not automatically impose a fine or replacement obligation.</p>
+        <button class="button secondary">Submit incident report</button></form>` : '<p class="request-sub">All equipment quantities on this request already have an open incident case.</p>'}
+    </section>`;
   }
 
   function requestCard(request, user) {
@@ -562,6 +625,7 @@
     const mayViewTicket = user.role === 'borrower' && request.borrowerId === user.id && ['Approved', 'Cancellation Pending', 'Rescheduling Pending', 'Extension Pending'].includes(request.status);
     const maySaveAgreement = user.role === 'admin' && ['Approved', 'Cancellation Pending', 'Rescheduling Pending', 'Extension Pending'].includes(request.status);
     const mayRemoveFromHistory = user.role === 'borrower' && request.borrowerId === user.id && transaction?.status === 'Returned';
+    const mayRemoveFromAdminRequests = user.role === 'admin' && transaction?.status === 'Returned';
     return `<article class="request-card">
       <div>
         <div class="request-title"><div><span class="request-id">REQ-${String(request.number).padStart(4, '0')}</span><h3>${encode(fullName(request.borrowerId))}</h3></div>${badge(displayStatus)}</div>
@@ -570,16 +634,17 @@
         <div class="request-items-inline">${requestItemsMarkup(request)}</div>
         <div class="request-dates"><span>Pickup: <b>${moneyDate(request.borrowDate)}</b></span><span>Expected return: <b>${moneyDate(request.returnDate)}</b></span>${isStaff(user) ? `<span>Assigned: <b>${encode(assigned)}</b></span>` : ''}</div>
         ${request.rejectionReason ? `<p class="reject-reason">Reason: ${encode(request.rejectionReason)}</p>` : ''}
-        ${transaction ? `<p class="request-sub">Released ${new Date(transaction.releasedAt).toLocaleDateString()} · ${transaction.status === 'Returned' ? `Returned ${new Date(transaction.returnedAt).toLocaleDateString()} (${encode(transaction.condition)})` : transaction.status === 'Lost' ? 'Closed · loss and liability recorded' : transaction.lostItems?.length ? 'Currently borrowed · loss and liability recorded for listed item(s)' : 'Currently borrowed'}</p>` : ''}
+        ${transaction ? `<p class="request-sub">Released ${new Date(transaction.releasedAt).toLocaleDateString()} · ${transaction.status === 'Returned' ? `Returned ${new Date(transaction.returnedAt).toLocaleDateString()} (${encode(transaction.condition)})` : transaction.status === 'Lost' ? 'Closed · inventory loss recorded after incident clearance' : transaction.lostItems?.length ? 'Currently borrowed · inventory loss recorded for listed item(s)' : 'Currently borrowed'}</p>` : ''}
         ${requestModificationForms(request, transaction, user)}
         ${damageReportWorkflow(request, transaction, user)}
       </div>
-      ${mayReview || mayRelease || mayViewTicket || maySaveAgreement || mayRemoveFromHistory ? `<div class="request-actions">
+      ${mayReview || mayRelease || mayViewTicket || maySaveAgreement || mayRemoveFromHistory || mayRemoveFromAdminRequests ? `<div class="request-actions">
         ${mayViewTicket ? `<button class="button small primary" data-action="view-ticket" data-id="${encode(request.id)}">View approval ticket</button>` : ''}
         ${mayReview ? `<form data-action="review" class="form-stack review-form"><input type="hidden" name="request_id" value="${encode(request.id)}"><input name="reason" placeholder="Reason if rejecting" aria-label="Rejection reason"><button class="button small primary" name="decision" value="Approved">Approve</button><button class="button small danger-outline" name="decision" value="Rejected">Reject</button></form>` : ''}
         ${mayRelease ? `<form data-action="release"><input type="hidden" name="request_id" value="${encode(request.id)}"><button class="button small primary">Record release</button></form>` : ''}
         ${maySaveAgreement ? `<button class="button small secondary" data-action="save-agreement-image" data-id="${encode(request.id)}">Save agreement as image</button>` : ''}
         ${mayRemoveFromHistory ? `<button class="button small secondary" data-action="remove-returned-request" data-id="${encode(request.id)}">Remove from my history</button>` : ''}
+        ${mayRemoveFromAdminRequests ? `<button class="button small secondary" data-action="remove-returned-request-admin" data-id="${encode(request.id)}">Remove from all requests</button>` : ''}
       </div>` : ''}
       ${user.role === 'admin' && request.status === 'Pending' ? `<form data-action="assign" class="assign-form"><input type="hidden" name="request_id" value="${encode(request.id)}"><select name="staff_id" aria-label="Assign to office administrator"><option value="">Assign office admin…</option>${state.users.filter((item) => item.role === 'staff' && item.active && staffOfficeId(item) === requestOfficeId(request)).map((staff) => `<option value="${encode(staff.id)}" ${request.assignedTo === staff.id ? 'selected' : ''}>${encode(staff.name)}</option>`).join('')}</select><button class="button small secondary">Save assignment</button></form>` : ''}
     </article>`;
@@ -631,7 +696,7 @@
           return `<tr><td>${encode(item?.name || 'Removed equipment')}</td><td>${entry.quantity}</td><td>${encode(item?.code || '—')}</td></tr>`;
         }).join('')}</tbody></table></div>
       <h2 class="agreement-section-title">Purpose</h2><p class="agreement-purpose">${encode(request.purpose)}</p>
-      <section class="agreement-terms"><h2>Liability agreement</h2><p>I accept responsibility for the equipment listed above from release until its return is inspected by the assigned office. I agree to return every item by the stated deadline in the condition received, except for ordinary wear. I will promptly report loss or damage and understand that applicable institutional policies may make me responsible for repair or replacement costs.</p><p><b>Student acknowledgment:</b> I have read and agree to these terms.</p></section>
+      <section class="agreement-terms"><h2>Borrower responsibility</h2><p>I accept responsibility for the equipment listed above from release until its return is inspected by the assigned office. I agree to return every item by the stated deadline in the condition received, except for ordinary wear. I will promptly report any loss, damage, or missing components. The authorized office will assess incidents and assign any accountability action only under applicable institutional policy.</p><p><b>Student acknowledgment:</b> I have read and agree to these terms.</p></section>
       <div class="agreement-meta agreement-approval"><p><b>Approved by:</b> ${encode(approver?.name || 'CICS Administrator')}</p><p><b>Approval date:</b> ${request.reviewedAt ? new Date(request.reviewedAt).toLocaleString() : '—'}</p></div>
       <div class="agreement-signatures"><div>Student signature / date</div><div>Office administrator signature / date</div></div>
       <p class="agreement-generated">Generated by CICS Equipment Desk · ${new Date().toLocaleString()}</p>
@@ -925,7 +990,7 @@
     y += 12;
     y = drawParagraph(request.purpose, margin, y + 20, contentWidth, '18px Arial, sans-serif', '#211b19', 28) + 22;
 
-    const agreementText = 'I accept responsibility for the equipment listed above from release until its return is inspected by the assigned office. I agree to return every item by the stated deadline in the condition received, except for ordinary wear. I will promptly report loss or damage and understand that applicable institutional policies may make me responsible for repair or replacement costs.';
+    const agreementText = 'I accept responsibility for the equipment listed above from release until its return is inspected by the assigned office. I agree to return every item by the stated deadline in the condition received, except for ordinary wear. I will promptly report any loss, damage, or missing components. The authorized office will assess incidents and assign any accountability action only under applicable institutional policy.';
     const agreementLines = wrapText(agreementText, '18px Arial, sans-serif', contentWidth - 44);
     const acknowledgment = 'Student acknowledgment: I have read and agree to these terms.';
     const acknowledgmentLines = wrapText(acknowledgment, '18px Arial, sans-serif', contentWidth - 44);
@@ -935,7 +1000,7 @@
     context.strokeRect(margin, agreementTop, contentWidth, agreementHeight);
     context.font = '700 22px Arial, sans-serif';
     context.fillStyle = '#70050f';
-    context.fillText('Liability agreement', margin + 18, agreementTop + 34);
+    context.fillText('Borrower responsibility', margin + 18, agreementTop + 34);
     const termsEnd = drawParagraph(agreementText, margin + 18, agreementTop + 66, contentWidth - 36, '18px Arial, sans-serif', '#211b19', 28);
     context.font = '700 18px Arial, sans-serif';
     context.fillStyle = '#211b19';
@@ -1027,6 +1092,7 @@
           ${navLink('equipment', 'Equipment', '▤', page)}
           ${navLink('requests', 'Borrowing requests', '↗', page, isStaff(user) ? state.requests.filter((item) => item.status === 'Pending' && canManageRequest(user, item)).length : 0)}
           ${isStaff(user) ? navLink('transactions', 'Issue & return', '⇄', page) : ''}
+          ${navLink('incidents', 'Incident clearance', '⚑', page, state.incidents.filter((incident) => incidentOpen(incident) && (user.role === 'borrower' ? incident.borrowerId === user.id : canManageRequest(user, state.requests.find((item) => item.id === incident.requestId)))).length)}
           ${isStaff(user) ? navLink('reports', 'Reports', '▥', page) : ''}
           ${user.role === 'admin' ? navLink('accounts', 'Accounts', '♙', page) : ''}
           ${navLink('notifications', 'Notifications', '♧', page, unread)}
@@ -1092,7 +1158,7 @@
     const cicsInventory = inventoryMetrics(state.equipment);
     const visibleRequests = state.requests.filter((request) => user.role === 'borrower'
       ? request.borrowerId === user.id && !request.hiddenFromBorrowerHistory
-      : canManageRequest(user, request));
+      : canManageRequest(user, request) && (user.role !== 'admin' || !request.hiddenFromAdminRequests));
     const visibleRequestIds = new Set(visibleRequests.map((request) => request.id));
     const visibleTransactions = state.transactions.filter((transaction) => visibleRequestIds.has(transaction.requestId));
     const borrowed = visibleTransactions.filter((transaction) => transaction.status === 'Borrowed');
@@ -1115,7 +1181,8 @@
       const officeEquipment = state.equipment.filter((item) => equipmentOfficeId(item) === staffOfficeId(user));
       const officeInventory = inventoryMetrics(officeEquipment);
       const pendingChanges = visibleRequests.flatMap((request) => request.modificationRequests || []).filter((change) => change.status === 'Pending');
-      const pendingDamageReports = visibleRequests.reduce((sum, request) => sum + (request.damageReports || []).filter((report) => report.status === 'Pending').length, 0);
+      const pendingIncidents = state.incidents.filter((incident) => incidentOpen(incident)
+        && visibleRequests.some((request) => request.id === incident.requestId)).length;
       const upcoming = borrowed.filter((item) => daysUntil(item.returnDate) >= 0 && daysUntil(item.returnDate) <= 7);
       cards = [
         ['Total equipment', officeInventory.equipmentTypes, `${officeInventory.totalUnits.toLocaleString()} units assigned to this office`, 'blue', 'equipment', 'all'],
@@ -1127,7 +1194,7 @@
         ['Upcoming returns', upcoming.length, 'Due within 7 days', 'blue', 'transactions', 'Due soon'],
         ['Overdue', overdue.length, 'Past return date', 'red', 'transactions', 'Overdue'],
         ['Pending changes', pendingChanges.length, 'Cancellation, date, or extension requests', 'amber', 'requests', 'Pending changes'],
-        ['Damage reports', pendingDamageReports, 'Unresolved reports', 'red', 'requests', 'Damage reports']
+        ['Incident cases', pendingIncidents, 'Awaiting official clearance', 'red', 'incidents', 'all']
       ];
     } else {
       cards = [
@@ -1306,7 +1373,7 @@
     const statusPriority = { Pending: 0, Approved: 1, Rejected: 2 };
     const visibleRequests = state.requests.filter((item) => borrower
       ? item.borrowerId === user.id && !item.hiddenFromBorrowerHistory
-      : user.role === 'staff' ? canManageRequest(user, item) : true);
+      : user.role === 'staff' ? canManageRequest(user, item) : !item.hiddenFromAdminRequests);
     const requests = visibleRequests.filter((request) => {
       const transaction = state.transactions.find((item) => item.requestId === request.id);
       const status = requestFilter.status;
@@ -1318,7 +1385,7 @@
       if (status === 'Returned' || status === 'Lost') return transaction?.status === status;
       if (status === 'Rejected' || status === 'Cancelled') return request.status === status;
       if (status === 'Pending changes') return (request.modificationRequests || []).some((change) => change.status === 'Pending');
-      if (status === 'Damage reports') return (request.damageReports || []).some((report) => report.status === 'Pending');
+      if (status === 'Incident cases') return state.incidents.some((incident) => incident.requestId === request.id && incidentOpen(incident));
       return request.status === status;
     })
       .sort((a, b) => (statusPriority[a.status] ?? 9) - (statusPriority[b.status] ?? 9) || b.createdAt.localeCompare(a.createdAt));
@@ -1338,7 +1405,7 @@
     const damageTransaction = state.transactions.find((item) => item.id === selectedDamageId);
     const damageRequest = requests.find((item) => item.id === damageTransaction?.requestId);
     return `${pageHeading(borrower ? 'Your activity' : 'Review and fulfill', 'Borrowing requests', borrower ? 'Submit requests and follow their approval status.' : 'Review requests and coordinate equipment release.')}
-      ${form}<section class="panel"><div class="panel-heading"><div><h2>${borrower ? 'Request history' : 'All requests'}</h2><p>${requests.length} matching request${requests.length === 1 ? '' : 's'}</p></div><select id="request-status" class="request-status-filter" aria-label="Filter borrowing requests"><option value="all" ${requestFilter.status === 'all' ? 'selected' : ''}>All requests</option>${['Pending', 'Approved', 'Borrowed', 'Overdue', 'Returned', 'Lost', 'Rejected', 'Cancelled', 'Cancellation Pending', 'Rescheduling Pending', 'Extension Pending', 'Pending changes', 'Damage reports'].map((status) => `<option value="${status}" ${requestFilter.status === status ? 'selected' : ''}>${status}</option>`).join('')}</select></div><div class="request-list">${requests.length ? requests.map((request) => requestCard(request, user)).join('') : '<div class="empty-state">No borrowing requests match this filter.</div>'}</div></section>
+      ${form}<section class="panel"><div class="panel-heading"><div><h2>${borrower ? 'Request history' : 'All requests'}</h2><p>${requests.length} matching request${requests.length === 1 ? '' : 's'}</p></div><select id="request-status" class="request-status-filter" aria-label="Filter borrowing requests"><option value="all" ${requestFilter.status === 'all' ? 'selected' : ''}>All requests</option>${['Pending', 'Approved', 'Borrowed', 'Overdue', 'Returned', 'Lost', 'Rejected', 'Cancelled', 'Cancellation Pending', 'Rescheduling Pending', 'Extension Pending', 'Pending changes', 'Incident cases'].map((status) => `<option value="${status}" ${requestFilter.status === status ? 'selected' : ''}>${status}</option>`).join('')}</select></div><div class="request-list">${requests.length ? requests.map((request) => requestCard(request, user)).join('') : '<div class="empty-state">No borrowing requests match this filter.</div>'}</div></section>
       ${borrower ? approvalTicket(ticketRequest, user) : ''}${borrower ? borrowingAgreement(agreementRequest, user) : ''}${liabilityRequest ? liabilityDocument(liabilityTransaction, liabilityRequest) : ''}${damageRequest ? damageLiabilityDocument(damageTransaction, damageRequest) : ''}`;
   }
 
@@ -1360,18 +1427,19 @@
     const eligible = request.items.map((entry) => {
       const alreadyReported = (transaction.lostItems || []).filter((lost) => lost.equipmentId === entry.equipmentId)
         .reduce((sum, lost) => sum + lost.quantity, 0);
-      return { entry, item: equipmentById(entry.equipmentId), remaining: entry.quantity - alreadyReported };
+      const clearedIncidentQuantity = state.incidents.filter((incident) => incident.transactionId === transaction.id
+        && incident.equipmentId === entry.equipmentId && incident.type === 'Lost' && incident.status === 'Closed'
+        && incident.resolutionType !== 'Recovery').reduce((sum, incident) => sum + incident.quantity, 0);
+      return { entry, item: equipmentById(entry.equipmentId), remaining: Math.min(entry.quantity - alreadyReported, clearedIncidentQuantity - alreadyReported) };
     }).filter((value) => value.item && value.remaining > 0);
     if (!eligible.length) return '';
-    return `<details class="loss-report-details"><summary>Report lost item / record liability</summary>
+    return `<details class="loss-report-details"><summary>Record confirmed equipment loss</summary>
       <form data-action="loss-report" class="form-stack loss-report-form"><input type="hidden" name="transaction_id" value="${encode(transaction.id)}">
         <label>Lost equipment<select name="equipment_id" required>${eligible.map(({ entry, item, remaining }, index) => `<option value="${encode(entry.equipmentId)}" data-remaining="${remaining}" ${index === 0 ? 'selected' : ''}>${encode(item.name)} · ${encode(item.code)} (${remaining} outstanding)</option>`).join('')}</select></label>
         <label>Quantity lost<input type="number" name="quantity" min="1" max="${eligible[0].remaining}" value="1" required></label>
         <label>Incident details<textarea name="notes" rows="2" maxlength="1000" placeholder="Describe when and how the loss was reported." required></textarea></label>
-        <div class="liability-terms"><b>Liability confirmation</b><p>I confirm that the selected equipment was reported lost and that the borrower is liable under the borrowing agreement and applicable institutional policy.</p>
-          <label class="checkbox-label"><input type="checkbox" name="borrowerLiable" required><span>Confirm and record the borrower's liability for this loss.</span></label>
-        </div>
-        <button class="button danger">Record loss and liability</button>
+        <p class="incident-policy-note">This records an inventory loss only. Any student accountability or replacement decision must be separately approved under school policy.</p>
+        <button class="button danger">Record confirmed loss</button>
       </form>
     </details>`;
   }
@@ -1386,15 +1454,13 @@
       return { entry, item: equipmentById(entry.equipmentId), remaining: entry.quantity - alreadyReported - alreadyLost };
     }).filter((value) => value.item && value.remaining > 0);
     if (!eligible.length) return '';
-    return `<details class="loss-report-details damage-report-details"><summary>Report damage / record liability</summary>
+    return `<details class="loss-report-details damage-report-details"><summary>Record inspected damage</summary>
       <form data-action="damage-report" class="form-stack loss-report-form damage-report-form"><input type="hidden" name="transaction_id" value="${encode(transaction.id)}">
         <label>Damaged equipment<select name="equipment_id" required>${eligible.map(({ entry, item, remaining }, index) => `<option value="${encode(entry.equipmentId)}" data-remaining="${remaining}" ${index === 0 ? 'selected' : ''}>${encode(item.name)} · ${encode(item.code)} (${remaining} available to report)</option>`).join('')}</select></label>
         <label>Quantity damaged<input type="number" name="quantity" min="1" max="${eligible[0].remaining}" value="1" required></label>
         <label>Damage details<textarea name="notes" rows="2" maxlength="1000" placeholder="Describe the damage observed during inspection." required></textarea></label>
-        <div class="liability-terms"><b>Borrower liability confirmation</b><p>Confirm the damage was observed on return and that the borrower is liable under applicable institutional policy.</p>
-          <label class="checkbox-label"><input type="checkbox" name="borrowerLiable" required><span>Confirm and record the borrower's liability for this damage.</span></label>
-        </div>
-        <button class="button danger">Record damage and liability</button>
+        <p class="incident-policy-note">This records the equipment condition only. Any student accountability decision must be separately approved under school policy.</p>
+        <button class="button danger">Record inspected damage</button>
       </form>
     </details>`;
   }
@@ -1407,13 +1473,13 @@
     const requestCode = `CICS-REQ-${String(request.number).padStart(4, '0')}`;
     return `<div class="liability-document-backdrop" role="presentation"><article class="liability-document" role="dialog" aria-modal="true" aria-labelledby="liability-title" tabindex="-1">
       <div class="liability-document-actions"><button class="button secondary" data-action="close-liability">Close</button><button class="button primary" data-action="print-liability">Print / Save PDF</button></div>
-      <header class="liability-document-header"><span>CICS EQUIPMENT DESK</span><h2 id="liability-title">Equipment Loss &amp; Liability Form</h2><p>Borrowing Request ID: <b>${requestCode}</b></p></header>
+      <header class="liability-document-header"><span>CICS EQUIPMENT DESK</span><h2 id="liability-title">Equipment Loss Record</h2><p>Borrowing Request ID: <b>${requestCode}</b></p></header>
       <section class="liability-person-grid"><p><b>Borrower:</b> ${encode(borrower?.name || 'Unknown borrower')}</p><p><b>Student ID:</b> ${encode(borrower?.institutionalId || '—')}</p><p><b>College / department:</b> ${encode(borrower?.affiliation || 'CICS')}</p><p><b>Pickup date:</b> ${moneyDate(request.borrowDate)}</p><p><b>Expected return date:</b> ${moneyDate(request.returnDate)}</p><p><b>Purpose:</b> ${encode(request.purpose)}</p></section>
       <section class="liability-recorded-items"><h3>Reported lost equipment</h3><div class="table-wrap"><table><thead><tr><th>Equipment</th><th>Asset ID</th><th>Quantity</th><th>Incident details</th></tr></thead><tbody>${transaction.lostItems.map((lost) => {
         const item = equipmentById(lost.equipmentId);
         return `<tr><td>${encode(item?.name || 'Removed equipment')}</td><td>${encode(item?.code || '')}</td><td>${lost.quantity}</td><td>${encode(lost.notes)}</td></tr>`;
       }).join('')}</tbody></table></div></section>
-      <section class="liability-agreement"><h3>Liability agreement</h3><p>The listed equipment was reported lost while assigned to this borrower. The borrower is responsible for the loss under the borrowing agreement and applicable institutional policy. Any assessment or recovery will follow the institution's established procedures; this report does not determine a replacement cost.</p><p><b>Student acknowledgment:</b> I have been informed of this loss report and the applicable liability process.</p></section>
+      <section class="liability-agreement"><h3>Incident record</h3><p>The listed equipment was recorded as lost. This record does not determine borrower fault, impose a fine, or require payment or replacement. Any accountability action must be assessed and approved by the authorized office under applicable school policy.</p></section>
       <p class="liability-report-meta"><b>Recorded by:</b> ${encode(reporter?.name || 'CICS Administrator')} &nbsp; <b>Report date:</b> ${reportDate}</p>
       <div class="ticket-signatures"><div>Borrower signature / date</div><div>Administrator signature / date</div></div>
     </article></div>`;
@@ -1427,13 +1493,13 @@
     const requestCode = `CICS-REQ-${String(request.number).padStart(4, '0')}`;
     return `<div class="liability-document-backdrop damage-document-backdrop" role="presentation"><article class="liability-document damage-liability-document" role="dialog" aria-modal="true" aria-labelledby="damage-title" tabindex="-1">
       <div class="liability-document-actions"><button class="button secondary" data-action="close-damage-liability">Close</button><button class="button primary" data-action="print-damage-liability">Print / Save PDF</button></div>
-      <header class="liability-document-header"><span>CICS EQUIPMENT DESK</span><h2 id="damage-title">Equipment Damage &amp; Borrower Liability Form</h2><p>Borrowing Request ID: <b>${requestCode}</b></p></header>
+      <header class="liability-document-header"><span>CICS EQUIPMENT DESK</span><h2 id="damage-title">Equipment Damage Record</h2><p>Borrowing Request ID: <b>${requestCode}</b></p></header>
       <section class="liability-person-grid"><p><b>Borrower:</b> ${encode(borrower?.name || 'Unknown borrower')}</p><p><b>Student ID:</b> ${encode(borrower?.institutionalId || '—')}</p><p><b>College / department:</b> ${encode(borrower?.affiliation || 'CICS')}</p><p><b>Pickup date:</b> ${moneyDate(request.borrowDate)}</p><p><b>Expected return date:</b> ${moneyDate(request.returnDate)}</p><p><b>Purpose:</b> ${encode(request.purpose)}</p></section>
       <section class="liability-recorded-items"><h3>Reported damaged equipment</h3><div class="table-wrap"><table><thead><tr><th>Equipment</th><th>Asset ID</th><th>Quantity</th><th>Damage details</th></tr></thead><tbody>${transaction.damagedItems.map((damage) => {
         const item = equipmentById(damage.equipmentId);
         return `<tr><td>${encode(item?.name || 'Removed equipment')}</td><td>${encode(item?.code || '')}</td><td>${damage.quantity}</td><td>${encode(damage.notes)}</td></tr>`;
       }).join('')}</tbody></table></div></section>
-      <section class="liability-agreement"><h3>Damage and liability determination</h3><p>The equipment listed above was recorded as damaged during the return inspection. The administrator confirms that the borrower is liable for this damage under applicable institutional policy. Any repair or recovery assessment will follow the institution's established procedures; this form does not determine a repair or replacement cost.</p><p><b>Borrower acknowledgment:</b> I have been informed of this damage report and the applicable liability process.</p></section>
+      <section class="liability-agreement"><h3>Incident record</h3><p>The equipment listed above was recorded as damaged during the return inspection. This record does not determine borrower fault, impose a fine, or require payment or replacement. Any accountability action must be assessed and approved by the authorized office under applicable school policy.</p></section>
       <p class="liability-report-meta"><b>Recorded by:</b> ${encode(reporter?.name || 'CICS Administrator')} &nbsp; <b>Report date:</b> ${new Date(report.reportedAt).toLocaleString()}</p>
       <div class="ticket-signatures"><div>Borrower signature / date</div><div>Administrator signature / date</div></div>
     </article></div>`;
@@ -1470,21 +1536,25 @@
     const rows = transactions.map((transaction) => {
       const request = state.requests.find((item) => item.id === transaction.requestId);
       const overdue = transaction.status === 'Borrowed' && transaction.returnDate < nowDate();
+      const incidentClearancePending = state.incidents.some((incident) => incident.transactionId === transaction.id && incidentOpen(incident));
       const lossHistory = transaction.lostItems?.length
-        ? `<div class="loss-history"><b>${transaction.lostItems.reduce((sum, item) => sum + item.quantity, 0)} lost item(s) recorded</b><button class="button small secondary" data-action="view-liability" data-id="${encode(transaction.id)}">View / Print liability form</button></div>`
+        ? `<div class="loss-history"><b>${transaction.lostItems.reduce((sum, item) => sum + item.quantity, 0)} lost item(s) recorded</b><button class="button small secondary" data-action="view-liability" data-id="${encode(transaction.id)}">View / Print loss record</button></div>`
         : '';
       const damageHistory = transaction.damagedItems?.length
-        ? `<div class="loss-history damage-history"><b>${transaction.damagedItems.reduce((sum, item) => sum + item.quantity, 0)} damaged item(s) recorded</b><button class="button small secondary" data-action="view-damage-liability" data-id="${encode(transaction.id)}">View / Print damage liability form</button></div>`
+        ? `<div class="loss-history damage-history"><b>${transaction.damagedItems.reduce((sum, item) => sum + item.quantity, 0)} damaged item(s) recorded</b><button class="button small secondary" data-action="view-damage-liability" data-id="${encode(transaction.id)}">View / Print damage record</button></div>`
         : '';
       const damageForm = isStaff(user) && request ? damageLiabilityForm(transaction, request) : '';
-      const returnAction = transaction.status === 'Borrowed' ? `<div class="transaction-actions"><form data-action="return" class="return-form"><input type="hidden" name="transaction_id" value="${encode(transaction.id)}"><select name="condition" aria-label="Condition after return">${returnConditions.map((condition) => `<option>${condition}</option>`).join('')}</select><input name="notes" placeholder="Inspection notes (optional)" maxlength="500"><button class="button small primary">Record return</button></form>${isStaff(user) && request ? lossLiabilityForm(transaction, request) : ''}${lossHistory}</div>` : `<span>${encode(transaction.status === 'Lost' ? 'Loss recorded' : transaction.condition)}${transaction.notes ? `<small class="table-sub">${encode(transaction.notes)}</small>` : ''}</span>${damageForm}${lossHistory}${damageHistory}`;
+      const damagedIncidentReturned = state.incidents.some((incident) => incident.transactionId === transaction.id
+        && incident.type === 'Damaged' && incident.status === 'Closed');
+      const returnCondition = damagedIncidentReturned ? 'Damaged' : 'Good';
+      const returnAction = transaction.status === 'Borrowed' ? `<div class="transaction-actions"><form data-action="return" class="return-form"><input type="hidden" name="transaction_id" value="${encode(transaction.id)}"><select name="condition" aria-label="Condition after return">${returnConditions.map((condition) => `<option ${condition === returnCondition ? 'selected' : ''}>${condition}</option>`).join('')}</select><input name="notes" placeholder="Inspection notes (optional)" maxlength="500"><button class="button small primary" ${incidentClearancePending ? 'disabled' : ''}>Record return</button></form>${incidentClearancePending ? '<small class="incident-clearance-note">Resolve and close linked incident cases before completing this return.</small>' : ''}${isStaff(user) && request ? lossLiabilityForm(transaction, request) : ''}${lossHistory}</div>` : `<span>${encode(transaction.status === 'Lost' ? 'Loss recorded' : transaction.condition)}${transaction.notes ? `<small class="table-sub">${encode(transaction.notes)}</small>` : ''}</span>${damageForm}${lossHistory}${damageHistory}`;
       return `<tr><td><b>REQ-${String(request?.number || '').padStart(4, '0')}</b><small class="table-sub">${encode(fullName(request?.borrowerId))}</small></td><td>${(request?.items || []).map((entry) => `<span class="table-item">${encode(equipmentById(entry.equipmentId)?.name || 'Removed equipment')} × ${entry.quantity}</span>`).join('')}</td><td>${moneyDate(transaction.releasedAt.slice(0, 10))}</td><td>${moneyDate(transaction.returnDate)}</td><td>${badge(overdue ? 'Overdue' : transaction.status)}</td><td>${returnAction}</td></tr>`;
     }).join('');
     const liabilityTransaction = transactions.find((item) => item.id === selectedLiabilityId);
     const liabilityRequest = state.requests.find((item) => item.id === liabilityTransaction?.requestId);
     const damageTransaction = transactions.find((item) => item.id === selectedDamageId);
     const damageRequest = state.requests.find((item) => item.id === damageTransaction?.requestId);
-    return `${pageHeading('Equipment lifecycle', 'Issue & return', 'Record physical release, return, and post-return inspection.')}<section class="panel"><div class="panel-heading"><div><h2>Transactions</h2><p>For damage liability, record the return condition as Damaged, then submit the admin damage report.</p></div></div>
+    return `${pageHeading('Equipment lifecycle', 'Issue & return', 'Record physical release, return, and post-return inspection.')}    <section class="panel"><div class="panel-heading"><div><h2>Transactions</h2><p>Record physical returns only after all linked incident cases are cleared by the office administrator.</p></div></div>
       <div class="filter-bar transaction-filters"><label class="search-box"><span>⌕</span><input id="transaction-search" type="search" placeholder="Search borrower, ID, equipment, request…" value="${encode(transactionFilter.search)}"></label>
         <select id="transaction-status" aria-label="Filter by transaction status"><option value="all">All statuses</option><option value="Active" ${transactionFilter.status === 'Active' ? 'selected' : ''}>Active borrowing (including overdue)</option><option value="Due soon" ${transactionFilter.status === 'Due soon' ? 'selected' : ''}>Due within 7 days</option>${['Borrowed', 'Overdue', 'Returned', 'Lost'].map((status) => `<option value="${status}" ${transactionFilter.status === status ? 'selected' : ''}>${status}</option>`).join('')}</select>
         <select id="transaction-date-field" aria-label="Date field"><option value="submitted" ${transactionFilter.dateField === 'submitted' ? 'selected' : ''}>Submitted date</option><option value="pickup" ${transactionFilter.dateField === 'pickup' ? 'selected' : ''}>Pickup date</option><option value="return" ${transactionFilter.dateField === 'return' ? 'selected' : ''}>Return date</option></select>
@@ -1584,19 +1654,21 @@
   }
 
   function damagesPage(user) {
-    const reports = state.damageReports
-      .filter((report) => user.role === 'borrower' ? report.reporterId === user.id : true)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    const form = user.role === 'borrower' ? `<section class="panel"><div class="panel-heading"><div><h2>Report damaged equipment</h2><p>Include a description and optional photographic evidence.</p></div></div>
-      <form data-action="damage-report" class="form-grid">
-        <label>Equipment<select name="equipmentId" required><option value="">Select equipment</option>${state.equipment.map((item) => `<option value="${encode(item.id)}">${encode(item.name)} · ${encode(item.code)}</option>`).join('')}</select></label>
-        <label>Photograph<input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
-        <label class="span-2">Damage description<textarea name="description" rows="3" maxlength="1000" required></textarea></label>
-        <div class="span-2 form-actions"><button class="button primary">Submit report</button></div>
-      </form></section>` : '';
-    const rows = reports.map((report) => `<tr><td><b>${encode(equipmentById(report.equipmentId)?.name || 'Equipment')}</b></td><td>${encode(fullName(report.reporterId))}</td><td>${encode(report.description)}</td><td>${badge(report.status)}</td><td>${report.status === 'Open' && isStaff(user) ? `<button class="button small secondary" data-action="damage-resolve" data-id="${encode(report.id)}">Mark resolved</button>` : '—'}</td></tr>`).join('');
-    return `${pageHeading('Equipment care', 'Damage reports', 'Submit and review damage reports with photographic evidence.')}${form}
-      <section class="panel"><div class="panel-heading"><div><h2>Reports</h2><p>${reports.length} record(s)</p></div></div>${rows ? `<div class="table-wrap"><table><thead><tr><th>Equipment</th><th>Reported by</th><th>Description</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty-state">No damage reports yet.</div>'}</section>`;
+    return incidentsPage(user);
+  }
+
+  function incidentsPage(user) {
+    const incidents = state.incidents
+      .filter((incident) => user.role === 'borrower'
+        ? incident.borrowerId === user.id
+        : canManageRequest(user, state.requests.find((request) => request.id === incident.requestId)))
+      .sort((a, b) => b.reportedAt.localeCompare(a.reportedAt));
+    const openCount = incidents.filter(incidentOpen).length;
+    return `${pageHeading('Borrower accountability', 'Incident clearance', 'Follow each lost, damaged, or missing-parts report through assessment, approved action, verification, and closure.')}
+      <section class="panel incident-policy-note"><b>Important:</b> Submitting a report does not complete a borrowing transaction. Only the assigned office can assess and clear an incident. No fine, payment, or replacement is automatically imposed; decisions must follow authorized school policy.</section>
+      <section class="panel"><div class="panel-heading"><div><h2>${user.role === 'borrower' ? 'My incident cases' : 'Office incident cases'}</h2><p>${openCount} open · ${incidents.length} total</p></div></div>
+        <div class="incident-list">${incidents.length ? incidents.map((incident) => incidentCaseMarkup(incident, user)).join('') : '<div class="empty-state">No incident reports yet. Borrowers can submit a report from an active borrowing request.</div>'}</div>
+      </section>`;
   }
 
   function profilePage(user) {
@@ -1659,7 +1731,7 @@
       return;
     }
     const permitted = {
-      dashboard: true, equipment: true, requests: true, transactions: isStaff(user),
+      dashboard: true, equipment: true, requests: true, incidents: true, transactions: isStaff(user),
       reports: isStaff(user), accounts: user.role === 'admin', notifications: true,
       offices: isStaff(user), printers: true, damages: true, profile: true
     };
@@ -1672,6 +1744,7 @@
       dashboard: () => dashboardPage(user),
       equipment: () => equipmentPage(user),
       requests: () => requestsPage(user),
+      incidents: () => incidentsPage(user),
       transactions: () => transactionsPage(user),
       reports: () => reportsPage(user),
       accounts: accountsPage,
@@ -1961,56 +2034,124 @@
         notify(request.borrowerId, `Your ${change.type.toLowerCase()} request for borrowing request #${request.number} was ${outcome}.`, { requestId: request.id, sourceKey: `modification-review:${change.id}` });
         log(`${change.type.toLowerCase()}_${decision.toLowerCase()}`, `Request #${request.number}${reviewReason ? `: ${reviewReason}` : ''}`);
         flash(`${change.type} request ${decision.toLowerCase()}.`);
-      } else if (action === 'student-damage-report') {
-        if (user.role !== 'borrower') throw new Error('Only the borrower can submit this damage report.');
+      } else if (action === 'incident-report') {
+        if (user.role !== 'borrower') throw new Error('Only the borrower can submit an incident report.');
         const request = state.requests.find((item) => item.id === data.get('request_id') && item.borrowerId === user.id);
         const transaction = request && state.transactions.find((item) => item.requestId === request.id && item.status === 'Borrowed');
+        const type = String(data.get('type') || '');
         const equipmentId = String(data.get('equipmentId') || '');
         const quantity = Number(data.get('quantity'));
+        const occurredAt = String(data.get('occurredAt') || '');
         const description = String(data.get('description') || '').trim();
+        const missingComponents = String(data.get('missingComponents') || '').trim();
         const requestedItem = request?.items.find((entry) => entry.equipmentId === equipmentId);
-        const reportedQuantity = (request?.damageReports || []).filter((report) => report.equipmentId === equipmentId && report.status !== 'Rejected')
-          .reduce((sum, report) => sum + report.quantity, 0);
+        const incidentsForItem = state.incidents.filter((incident) => incident.requestId === request?.id
+          && incident.equipmentId === equipmentId && incidentOpen(incident));
+        const alreadyReported = incidentsForItem.reduce((sum, incident) => sum + incident.quantity, 0);
         const imageFile = data.get('imageFile');
-        if (!request || !transaction || !requestedItem || !Number.isInteger(quantity) || quantity < 1
-          || quantity > requestedItem.quantity - reportedQuantity || !description || description.length > 1000) {
-          throw new Error('Select a borrowed item, enter a valid quantity, and describe the damage.');
+        if (!request || !transaction || !['Lost', 'Damaged', 'Missing parts/accessories'].includes(type)
+          || !requestedItem || !Number.isInteger(quantity) || quantity < 1
+          || quantity > requestedItem.quantity - alreadyReported || !isValidDate(occurredAt)
+          || occurredAt > nowDate() || !description || description.length > 1000
+          || missingComponents.length > 500
+          || (type === 'Missing parts/accessories' && !missingComponents)) {
+          throw new Error('Choose a borrowed item and incident type, provide the incident date and details, and identify any missing components.');
         }
         const imageData = imageFile instanceof File && imageFile.size > 0 ? await readEquipmentImage(imageFile) : '';
-        const report = { id: uid('damage'), equipmentId, quantity, description, reportedAt: new Date().toISOString(), status: 'Pending', imageData };
-        request.damageReports = request.damageReports || [];
-        request.damageReports.push(report);
-        notifyRequestTeam(request, `A damage report for borrowing request #${request.number} from ${user.name} needs review.`, `damage-report:${report.id}`);
-        log('student_damage_reported', `Request #${request.number}: ${quantity} × ${equipmentById(equipmentId)?.code || equipmentId}`);
-        flash('Damage report submitted to the office administrator.');
-      } else if (action === 'review-damage-report') {
+        const incident = {
+          id: uid('incident'), requestId: request.id, transactionId: transaction.id, borrowerId: user.id,
+          equipmentId, quantity, type, occurredAt, description, missingComponents, imageData,
+          status: 'Pending Investigation', reportedAt: new Date().toISOString()
+        };
+        state.incidents.unshift(incident);
+        notifyRequestTeam(request, `A ${type.toLowerCase()} incident for request #${request.number} from ${user.name} needs investigation.`, `incident:${incident.id}`);
+        log('incident_reported', `Request #${request.number}: ${type}, ${quantity} × ${equipmentById(equipmentId)?.code || equipmentId}`);
+        flash('Incident report submitted. The borrowing transaction remains open pending administrator resolution.');
+      } else if (action === 'incident-start-assessment') {
         if (!isStaff(user)) throw new Error('Office administrator access only.');
-        const request = state.requests.find((item) => item.id === data.get('request_id'));
-        const report = request?.damageReports?.find((item) => item.id === data.get('report_id') && item.status === 'Pending');
+        const incident = state.incidents.find((item) => item.id === data.get('incident_id') && item.status === 'Pending Investigation');
+        const request = incident && state.requests.find((item) => item.id === incident.requestId);
+        if (!incident || !request || !canManageRequest(user, request)) throw new Error('Select an incident awaiting investigation in your office.');
+        incident.status = 'Under Assessment';
+        incident.assessedBy = user.id;
+        incident.assessedAt = new Date().toISOString();
+        notify(request.borrowerId, `Incident report for request #${request.number} is under assessment by the office administrator.`, { requestId: request.id, sourceKey: `incident-assessment:${incident.id}` });
+        log('incident_assessment_started', `Request #${request.number}, incident ${incident.id}`);
+        flash('Incident moved to assessment.');
+      } else if (action === 'incident-assign-resolution') {
+        if (!isStaff(user)) throw new Error('Office administrator access only.');
+        const incident = state.incidents.find((item) => item.id === data.get('incident_id') && item.status === 'Under Assessment');
+        const request = incident && state.requests.find((item) => item.id === incident.requestId);
         const decision = String(event.submitter?.value || data.get('decision') || '');
-        const reviewReason = String(data.get('reviewReason') || '').trim();
-        const transaction = request && state.transactions.find((item) => item.requestId === request.id && item.status === 'Borrowed');
-        const item = report && equipmentById(report.equipmentId);
-        if (!request || !report || !canManageRequest(user, request) || !['Reviewed', 'Rejected'].includes(decision)
-          || (decision === 'Reviewed' && (!transaction || !item))) {
-          throw new Error('Select a pending damage report belonging to your office.');
+        const assessment = String(data.get('assessment') || '').trim();
+        const resolutionType = String(data.get('resolutionType') || '');
+        const resolution = String(data.get('resolution') || '').trim();
+        if (!incident || !request || !canManageRequest(user, request)
+          || !['Awaiting Student Action', 'Resolved'].includes(decision)
+          || !assessment || assessment.length > 1000
+          || !['Repair', 'Replacement', 'Recovery', 'Referral under school policy', 'Other / no student action'].includes(resolutionType)
+          || !resolution || resolution.length > 1000) {
+          throw new Error('Provide assessment notes and an approved resolution before assigning an action or resolving the incident.');
         }
-        report.status = decision;
-        report.reviewedBy = user.id;
-        report.reviewedAt = new Date().toISOString();
-        report.reviewReason = reviewReason;
-        if (decision === 'Reviewed') {
-          item.condition = 'Damaged';
-          item.available = 0;
-          transaction.damageReports = transaction.damageReports || [];
-          transaction.damageReports.push({ ...report });
+        incident.assessment = assessment;
+        incident.resolutionType = resolutionType;
+        incident.resolution = resolution;
+        incident.status = decision;
+        incident.resolvedBy = decision === 'Resolved' ? user.id : '';
+        incident.resolvedAt = decision === 'Resolved' ? new Date().toISOString() : '';
+        incident.resolutionAssignedBy = user.id;
+        incident.resolutionAssignedAt = new Date().toISOString();
+        notify(request.borrowerId, decision === 'Resolved'
+          ? `The office resolved the incident for request #${request.number}. No student action was assigned.`
+          : `The office assigned an action for the incident in request #${request.number}. Review the approved resolution in Incident clearance.`,
+        { requestId: request.id, sourceKey: `incident-resolution:${incident.id}` });
+        log('incident_resolution_assigned', `Request #${request.number}: ${resolution}`);
+        flash(decision === 'Resolved' ? 'Incident resolved without student action.' : 'Approved action assigned to the borrower.');
+      } else if (action === 'incident-student-action') {
+        if (user.role !== 'borrower') throw new Error('Only the borrower can submit completion evidence.');
+        const incident = state.incidents.find((item) => item.id === data.get('incident_id')
+          && item.borrowerId === user.id && item.status === 'Awaiting Student Action');
+        const request = incident && state.requests.find((item) => item.id === incident.requestId);
+        const actionCompleted = String(data.get('actionCompleted') || '').trim();
+        const evidenceFile = data.get('actionEvidence');
+        if (!incident || !request || !actionCompleted || actionCompleted.length > 1000) {
+          throw new Error('Describe how you completed the approved student action.');
         }
-        notify(request.borrowerId, decision === 'Reviewed'
-          ? `Your damage report for request #${request.number} was reviewed. Equipment condition has been updated.`
-          : `Your damage report for request #${request.number} was rejected${reviewReason ? `: ${reviewReason}` : '.'}`,
-        { requestId: request.id, sourceKey: `damage-report-review:${report.id}` });
-        log(`student_damage_report_${decision.toLowerCase()}`, `Request #${request.number}${reviewReason ? `: ${reviewReason}` : ''}`);
-        flash(`Damage report marked ${decision.toLowerCase()}.`);
+        incident.actionCompleted = actionCompleted;
+        incident.actionEvidence = evidenceFile instanceof File && evidenceFile.size > 0 ? await readEquipmentImage(evidenceFile) : '';
+        incident.actionSubmittedAt = new Date().toISOString();
+        incident.status = 'Awaiting Verification';
+        notifyRequestTeam(request, `The borrower submitted completion evidence for the incident in request #${request.number}.`, `incident-verification:${incident.id}`);
+        log('incident_action_submitted', `Request #${request.number}: ${incident.id}`);
+        flash('Completion submitted. The incident is awaiting administrator verification.');
+      } else if (action === 'incident-verify') {
+        if (!isStaff(user)) throw new Error('Office administrator access only.');
+        const incident = state.incidents.find((item) => item.id === data.get('incident_id') && item.status === 'Awaiting Verification');
+        const request = incident && state.requests.find((item) => item.id === incident.requestId);
+        const verificationNotes = String(data.get('verificationNotes') || '').trim();
+        if (!incident || !request || !canManageRequest(user, request) || verificationNotes.length > 1000) {
+          throw new Error('Select an incident awaiting verification in your office and provide valid notes.');
+        }
+        incident.status = 'Resolved';
+        incident.verificationNotes = verificationNotes;
+        incident.verifiedBy = user.id;
+        incident.verifiedAt = new Date().toISOString();
+        incident.resolvedBy = user.id;
+        incident.resolvedAt = incident.verifiedAt;
+        notify(request.borrowerId, `The office verified completion and resolved the incident for request #${request.number}.`, { requestId: request.id, sourceKey: `incident-verified:${incident.id}` });
+        log('incident_verified', `Request #${request.number}: ${incident.id}`);
+        flash('Completion verified. The incident is resolved and ready to close.');
+      } else if (action === 'incident-close') {
+        if (!isStaff(user)) throw new Error('Office administrator access only.');
+        const incident = state.incidents.find((item) => item.id === data.get('incident_id') && item.status === 'Resolved');
+        const request = incident && state.requests.find((item) => item.id === incident.requestId);
+        if (!incident || !request || !canManageRequest(user, request)) throw new Error('Only a resolved incident in your office can be closed.');
+        incident.status = 'Closed';
+        incident.closedBy = user.id;
+        incident.closedAt = new Date().toISOString();
+        notify(request.borrowerId, `The incident for request #${request.number} is officially closed.`, { requestId: request.id, sourceKey: `incident-closed:${incident.id}` });
+        log('incident_closed', `Request #${request.number}: ${incident.id} · ${incident.resolution}`);
+        flash('Incident officially closed. The final resolution is retained in the borrowing history.');
       } else if (action === 'assign') {
         if (user.role !== 'admin') throw new Error('Administrator access only.');
         const request = state.requests.find((item) => item.id === data.get('request_id'));
@@ -2045,6 +2186,9 @@
         if (!transaction || !request || !canManageRequest(user, request) || !returnConditions.includes(condition)) {
           throw new Error('Transaction not found, already returned, or belongs to another office.');
         }
+        if (state.incidents.some((incident) => incident.transactionId === transaction.id && incidentOpen(incident))) {
+          throw new Error('Resolve or reject every incident linked to this borrowing before recording the transaction as returned.');
+        }
         const returnItems = request.items.map((entry) => {
           const lost = (transaction.lostItems || []).filter((item) => item.equipmentId === entry.equipmentId)
             .reduce((sum, item) => sum + item.quantity, 0);
@@ -2071,15 +2215,18 @@
         const equipmentId = String(data.get('equipment_id') || '');
         const quantity = Number(data.get('quantity'));
         const notes = String(data.get('notes') || '').trim();
-        const borrowerLiable = data.get('borrowerLiable') === 'on';
         const requestedItem = request?.items.find((entry) => entry.equipmentId === equipmentId);
         const previouslyLost = transaction?.lostItems?.filter((item) => item.equipmentId === equipmentId)
           .reduce((sum, item) => sum + item.quantity, 0) || 0;
+        const clearedLostQuantity = state.incidents.filter((incident) => incident.transactionId === transaction?.id
+          && incident.equipmentId === equipmentId && incident.type === 'Lost' && incident.status === 'Closed'
+          && incident.resolutionType !== 'Recovery').reduce((sum, incident) => sum + incident.quantity, 0);
         const item = equipmentById(equipmentId);
         if (!transaction || !request || !canManageRequest(user, request) || !requestedItem || !item || !Number.isInteger(quantity) || quantity < 1
-          || quantity > requestedItem.quantity - previouslyLost || quantity > item.borrowed
-          || !notes || notes.length > 1000 || !borrowerLiable) {
-          throw new Error('Select a valid lost item and quantity, provide incident notes, and confirm the borrower liability.');
+          || quantity > requestedItem.quantity - previouslyLost || quantity > clearedLostQuantity - previouslyLost || quantity > item.borrowed
+          || !notes || notes.length > 1000
+          || state.incidents.some((incident) => incident.transactionId === transaction.id && incidentOpen(incident))) {
+          throw new Error('Select a valid lost item and quantity, provide incident notes, and clear all linked incident cases first.');
         }
         const reportedAt = new Date().toISOString();
         item.quantity -= quantity;
@@ -2089,7 +2236,7 @@
           item.condition = 'Missing';
         }
         transaction.lostItems = transaction.lostItems || [];
-        transaction.lostItems.push({ equipmentId, quantity, notes, reportedBy: user.id, reportedAt, borrowerLiable: true });
+        transaction.lostItems.push({ equipmentId, quantity, notes, reportedBy: user.id, reportedAt });
         if (request.items.every((entry) => entry.quantity <= (transaction.lostItems || [])
           .filter((lost) => lost.equipmentId === entry.equipmentId)
           .reduce((sum, lost) => sum + lost.quantity, 0))) {
@@ -2097,9 +2244,9 @@
           transaction.closedAt = reportedAt;
         }
         selectedLiabilityId = transaction.id;
-        notify(request.borrowerId, `${quantity} ${item.name} item(s) from request #${request.number} were recorded as lost. Contact the CICS Equipment Desk about the liability report.`);
-        log('equipment_loss_reported', `Request #${request.number}: ${quantity} × ${item.code}; borrower liability confirmed.`);
-        flash('Loss recorded. Review or print the borrower liability form.');
+        notify(request.borrowerId, `${quantity} ${item.name} item(s) from request #${request.number} were recorded as lost after incident clearance.`);
+        log('equipment_loss_reported', `Request #${request.number}: ${quantity} × ${item.code}`);
+        flash('Inventory loss recorded. No payment or replacement obligation has been assigned.');
       } else if (action === 'damage-report') {
         if (!isStaff(user)) throw new Error('Office administrator access only.');
         const transaction = state.transactions.find((item) => item.id === data.get('transaction_id')
@@ -2108,7 +2255,6 @@
         const equipmentId = String(data.get('equipment_id') || '');
         const quantity = Number(data.get('quantity'));
         const notes = String(data.get('notes') || '').trim();
-        const borrowerLiable = data.get('borrowerLiable') === 'on';
         const requestedItem = request?.items.find((entry) => entry.equipmentId === equipmentId);
         const previouslyLost = transaction?.lostItems?.filter((item) => item.equipmentId === equipmentId)
           .reduce((sum, item) => sum + item.quantity, 0) || 0;
@@ -2117,16 +2263,16 @@
         const item = equipmentById(equipmentId);
         if (!transaction || !request || !canManageRequest(user, request) || !requestedItem || !item || !Number.isInteger(quantity) || quantity < 1
           || quantity > requestedItem.quantity - previouslyLost - previouslyDamaged
-          || !notes || notes.length > 1000 || !borrowerLiable) {
-          throw new Error('Select a valid damaged item and quantity, provide inspection details, and confirm the borrower liability.');
+          || !notes || notes.length > 1000) {
+          throw new Error('Select a valid damaged item and quantity and provide inspection details.');
         }
         const reportedAt = new Date().toISOString();
         transaction.damagedItems = transaction.damagedItems || [];
-        transaction.damagedItems.push({ equipmentId, quantity, notes, reportedBy: user.id, reportedAt, borrowerLiable: true });
+        transaction.damagedItems.push({ equipmentId, quantity, notes, reportedBy: user.id, reportedAt });
         selectedDamageId = transaction.id;
-        notify(request.borrowerId, `${quantity} ${item.name} item(s) from request #${request.number} were recorded as damaged. Contact the CICS Equipment Desk about the liability report.`);
-        log('equipment_damage_reported', `Request #${request.number}: ${quantity} × ${item.code}; borrower liability confirmed.`);
-        flash('Damage and borrower liability recorded. Review or print the damage form.');
+        notify(request.borrowerId, `${quantity} ${item.name} item(s) from request #${request.number} were recorded as damaged.`);
+        log('equipment_damage_reported', `Request #${request.number}: ${quantity} × ${item.code}`);
+        flash('Equipment damage recorded. No payment or replacement obligation has been assigned.');
       } else {
         throw new Error('Unknown action.');
       }
@@ -2227,7 +2373,7 @@
       { text: 'R.T. Lim Boulevard, Baliwasan, Zamboanga City, 7000, Philippines', x: 128, y: 779, size: 8 },
       { text: 'College of Information and Computer Sciences', x: 150, y: 764, size: 11, bold: true },
       pdfRule(50, 744, 545, 744),
-      { text: receipt ? 'EQUIPMENT BORROW REQUEST RECEIPT' : 'EQUIPMENT BORROWER LIABILITY AGREEMENT', x: 132, y: 715, size: 15, bold: true },
+      { text: receipt ? 'EQUIPMENT BORROW REQUEST RECEIPT' : 'EQUIPMENT BORROWER RESPONSIBILITY AGREEMENT', x: 132, y: 715, size: 15, bold: true },
       { text: receipt ? 'Proof of Borrow Request - Present this slip when claiming the equipment' : 'Request Invoice No.: ______________________', x: receipt ? 115 : 300, y: 698, size: 9 },
       { text: receipt ? 'Request Invoice No.: ______________________' : '', x: 50, y: 670, size: 10 }
     ];
@@ -2273,7 +2419,7 @@
         { text: 'By signing below, the Borrower agrees to the following:', x: 50, y: 518, size: 9 },
         { text: '1. Use the equipment only for official or academic purposes.', x: 50, y: 498, size: 8 },
         { text: '2. Take full responsibility from claim until accepted on return.', x: 50, y: 484, size: 8 },
-        { text: '3. Repair or replace lost, damaged, or misused equipment.', x: 50, y: 470, size: 8 },
+        { text: '3. Follow the approved policy for lost, damaged, or misused equipment.', x: 50, y: 470, size: 8 },
         { text: '4. Report loss, damage, or defects within 24 hours.', x: 50, y: 456, size: 8 },
         { text: '5. Do not lend or transfer equipment without permission.', x: 50, y: 442, size: 8 },
         { text: '6. Return all equipment and accessories by the stated date.', x: 50, y: 428, size: 8 },
@@ -2300,7 +2446,7 @@
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `CICS_${isReceipt ? 'Borrow_Request_Receipt' : 'Borrower_Liability_Agreement'}_${request.invoiceNumber}.pdf`;
+    link.download = `CICS_${isReceipt ? 'Borrow_Request_Receipt' : 'Borrower_Responsibility_Agreement'}_${request.invoiceNumber}.pdf`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -2324,6 +2470,9 @@
         transactionFilter = { ...transactionFilter, search: '', status: filter, dateField: 'submitted', date: '' };
       } else if (page === 'equipment') {
         equipmentFilter = { ...equipmentFilter, search: '', category: 'all', availability: filter };
+      } else if (page === 'incidents') {
+        navigate(page);
+        return;
       } else {
         return;
       }
@@ -2386,6 +2535,15 @@
       log('borrower_request_hidden', `Request #${request.number} removed from the borrower's history.`);
       saveState();
       flash('Returned request removed from your history. Administrative records are retained.');
+      render();
+    } else if (action === 'remove-returned-request-admin') {
+      const request = state.requests.find((item) => item.id === target.dataset.id);
+      const transaction = request && state.transactions.find((item) => item.requestId === request.id);
+      if (user?.role !== 'admin' || !request || transaction?.status !== 'Returned') return;
+      request.hiddenFromAdminRequests = true;
+      log('admin_returned_request_hidden', `Request #${request.number} removed from the admin request list.`);
+      saveState();
+      flash('Returned request removed from all requests. Transaction and report records are retained.');
       render();
     } else if (action === 'view-agreement') {
       const request = state.requests.find((item) => item.id === target.dataset.id && ['Approved', 'Cancellation Pending', 'Rescheduling Pending', 'Extension Pending'].includes(item.status));
