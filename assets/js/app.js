@@ -24,30 +24,18 @@
     'Other Laboratory Equipment': 'cics-general'
   };
   const sampleEquipment = [
-    ['CICS-CE-001', 'Desktop Computer', 'Computer Equipment', 'Desktop workstation for laboratory activities.', 12, 'Good', '🖥️'],
-    ['CICS-CE-002', 'Laptop Computer', 'Computer Equipment', 'Portable computer for academic presentations and activities.', 8, 'Good', '💻'],
-    ['CICS-CE-003', 'Computer Monitor', 'Computer Equipment', '24-inch display for laboratory use.', 10, 'Good', '🖥️'],
-    ['CICS-CE-004', 'Keyboard', 'Computer Equipment', 'USB keyboard for a desktop computer.', 16, 'Good', '⌨️'],
-    ['CICS-CE-005', 'Computer Mouse', 'Computer Equipment', 'USB optical mouse.', 16, 'Good', '🖱️'],
-    ['CICS-CE-006', 'System Unit', 'Computer Equipment', 'Desktop computer system unit for laboratory use.', 8, 'Good', '🖥️'],
-    ['CICS-NE-001', 'Router', 'Networking Equipment', 'Wireless router for networking exercises.', 4, 'Good', '📡'],
-    ['CICS-NE-002', 'Network Switch', 'Networking Equipment', '24-port network switch for laboratory activities.', 5, 'Good', '🔌'],
-    ['CICS-NE-003', 'Ethernet Cable', 'Networking Equipment', 'Patch cable for network setup and testing.', 30, 'Good', '🧵'],
-    ['CICS-NE-004', 'LAN Tester', 'Networking Equipment', 'Cable tester for Ethernet wiring exercises.', 6, 'Good', '🧰'],
-    ['CICS-NE-005', 'Network Crimping Tool', 'Networking Equipment', 'Crimping tool for network cable termination.', 5, 'Good', '🛠️'],
-    ['CICS-PE-001', 'Projector', 'Presentation Equipment', 'Portable projector for classroom presentations.', 4, 'Good', '📽️'],
-    ['CICS-PE-002', 'Projector Screen', 'Presentation Equipment', 'Portable pull-up projection screen.', 3, 'Good', '🎞️'],
-    ['CICS-PE-003', 'Extension Cord', 'Presentation Equipment', 'Extension cord for approved classroom use.', 10, 'Good', '🔌'],
-    ['CICS-PE-004', 'HDMI Cable', 'Presentation Equipment', 'HDMI display cable.', 12, 'Good', '〰️'],
-    ['CICS-PE-005', 'VGA Cable', 'Presentation Equipment', 'VGA display cable for classroom presentations.', 8, 'Good', '〰️'],
-    ['CICS-PD-001', 'Printer', 'Peripheral Devices', 'Color inkjet printer for laboratory use.', 2, 'Good', '🖨️'],
-    ['CICS-PD-002', 'Speakers', 'Peripheral Devices', 'Compact computer speaker set.', 5, 'Good', '🔊'],
-    ['CICS-PD-003', 'Webcam', 'Peripheral Devices', 'USB webcam for online activities.', 4, 'Good', '📷'],
-    ['CICS-PD-004', 'Microphone', 'Peripheral Devices', 'Wired microphone for presentations.', 4, 'Good', '🎙️'],
-    ['CICS-PD-005', 'Headset', 'Peripheral Devices', 'Headset for computer laboratory activities.', 6, 'Good', '🎧'],
-    ['CICS-OL-001', 'AVR', 'Other Laboratory Equipment', 'Automatic voltage regulator for laboratory equipment.', 6, 'Good', '⚡'],
-    ['CICS-OL-002', 'Power Strip', 'Other Laboratory Equipment', 'Surge-protected power strip.', 8, 'Good', '🔋'],
-    ['CICS-OL-003', 'Laboratory Equipment Kit', 'Other Laboratory Equipment', 'General CICS laboratory equipment kit for approved academic use.', 2, 'Good', '🧰']
+    ['CICS-CE-001', 'Desktop Computer', 'Computer Equipment', 'Desktop workstation for laboratory activities.', 4, 'Good', '🖥️'],
+    ['CICS-CE-002', 'Laptop Computer', 'Computer Equipment', 'Portable computer for academic presentations and activities.', 3, 'Good', '💻'],
+    ['CICS-CE-003', 'Computer Monitor', 'Computer Equipment', '24-inch display for laboratory use.', 4, 'Good', '🖥️'],
+    ['CICS-CE-004', 'Keyboard', 'Computer Equipment', 'USB keyboard for a desktop computer.', 6, 'Good', '⌨️'],
+    ['CICS-CE-005', 'Computer Mouse', 'Computer Equipment', 'USB optical mouse.', 6, 'Good', '🖱️'],
+    ['CICS-NE-001', 'Router', 'Networking Equipment', 'Wireless router for networking exercises.', 2, 'Good', '📡'],
+    ['CICS-NE-002', 'Network Switch', 'Networking Equipment', '24-port network switch for laboratory activities.', 2, 'Good', '🔌'],
+    ['CICS-NE-003', 'Ethernet Cable', 'Networking Equipment', 'Patch cable for network setup and testing.', 8, 'Good', '🧵'],
+    ['CICS-PE-001', 'Projector', 'Presentation Equipment', 'Portable projector for classroom presentations.', 2, 'Good', '📽️'],
+    ['CICS-PE-002', 'Projector Screen', 'Presentation Equipment', 'Portable pull-up projection screen.', 2, 'Good', '🎞️'],
+    ['CICS-PD-001', 'Printer', 'Peripheral Devices', 'Color inkjet printer for laboratory use.', 1, 'Good', '🖨️'],
+    ['CICS-PD-003', 'Webcam', 'Peripheral Devices', 'USB webcam for online activities.', 2, 'Good', '📷']
   ];
 
   const seedEquipmentImages = {
@@ -120,6 +108,7 @@
   };
   const fullName = (userId) => state.users.find((user) => user.id === userId)?.name || 'Unknown user';
   const equipmentById = (id) => state.equipment.find((item) => item.id === id);
+  const officeById = (id) => state.offices.find((office) => office.id === id);
   const currentUser = () => state.users.find((user) => user.id === state.session) || null;
   const roleLabel = (role) => ({ admin: 'System administrator', staff: 'Office administrator', borrower: 'Student / faculty borrower' })[role] || role;
   const isStaff = (user) => user && ['admin', 'staff'].includes(user.role);
@@ -127,18 +116,32 @@
   function createInitialState() {
     const categories = defaultCategories.map((name) => ({ id: uid('cat'), name, officeId: defaultOfficeByCategory[name] }));
     return {
+      offices: [
+        { id: 'comlab', name: 'ComLab', description: 'Computer laboratory', inChargeId: null },
+        { id: 'internetlab', name: 'Internet Lab', description: 'Internet laboratory', inChargeId: null },
+        { id: 'roboticslab', name: 'Robotics Lab', description: 'Robotics laboratory', inChargeId: null },
+        { id: 'facultyoffice', name: 'Faculty Office', description: 'CICS faculty office', inChargeId: null },
+        { id: 'netlab', name: 'NetLab', description: 'Networking laboratory', inChargeId: null }
+      ],
       users: [],
       offices: defaultOffices,
       equipment: sampleEquipment.map(([code, name, category, description, quantity, condition, icon]) => ({
         id: uid('eq'), code, name, category, description, quantity, available: condition === 'Good' ? quantity : 0, borrowed: 0,
         condition, image: seedEquipmentImages[code]?.path || '', imageSource: seedEquipmentImages[code]?.source || '',
-        imageCredit: seedEquipmentImages[code]?.credit || '', icon
+        imageCredit: seedEquipmentImages[code]?.credit || '', icon,
+        officeId: category === 'Networking Equipment' ? 'netlab'
+          : category === 'Presentation Equipment' ? 'facultyoffice'
+            : category === 'Peripheral Devices' ? 'comlab'
+              : 'comlab',
+        accessibility: 'Student'
       })),
       categories,
       requests: [],
       transactions: [],
       notifications: [],
       activities: [],
+      printerAppointments: [],
+      damageReports: [],
       session: null,
       nextRequest: 1
     };
@@ -150,6 +153,29 @@
       if (!saved) return createInitialState();
       const parsed = JSON.parse(saved);
       const fresh = createInitialState();
+      const usedApprovedInvoices = new Set();
+      const highestRequestNumber = Array.isArray(parsed.requests)
+        ? parsed.requests.reduce((highest, request) => Math.max(highest, Number(request.number) || 0), 0)
+        : 0;
+      const migratedRequests = Array.isArray(parsed.requests) ? parsed.requests.map((request) => {
+        const migrated = { ...request };
+        if (migrated.status === 'Approved') {
+          migrated.approvedAt = migrated.approvedAt || migrated.createdAt;
+          const existingInvoice = migrated.invoiceNumber;
+          const validExistingInvoice = /^CICS-\d{4}-\d{5,}$/.test(existingInvoice || '');
+          if (!validExistingInvoice || usedApprovedInvoices.has(existingInvoice)) {
+            migrated.invoiceNumber = requestInvoiceNumber(
+              migrated,
+              [...usedApprovedInvoices].map((invoiceNumber) => ({ invoiceNumber }))
+            );
+          }
+          usedApprovedInvoices.add(migrated.invoiceNumber);
+        } else {
+          delete migrated.invoiceNumber;
+          delete migrated.approvedAt;
+        }
+        return migrated;
+      }) : [];
       return {
         ...fresh,
         ...parsed,
@@ -166,6 +192,11 @@
           const isSeededImage = image === seededImage?.path;
           return {
             ...item,
+            officeId: fresh.offices.some((office) => office.id === item.officeId) ? item.officeId
+              : item.category === 'Networking Equipment' ? 'netlab'
+                : item.category === 'Presentation Equipment' ? 'facultyoffice'
+                  : 'comlab',
+            accessibility: item.accessibility || 'Student',
             image,
             imageSource: item.imageSource || (isSeededImage ? seededImage?.source : '') || '',
             imageCredit: item.imageCredit || (isSeededImage ? seededImage?.credit : '') || '',
@@ -178,7 +209,10 @@
         requests: Array.isArray(parsed.requests) ? parsed.requests : [],
         transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
         notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
-        activities: Array.isArray(parsed.activities) ? parsed.activities : []
+        activities: Array.isArray(parsed.activities) ? parsed.activities : [],
+        printerAppointments: Array.isArray(parsed.printerAppointments) ? parsed.printerAppointments : [],
+        damageReports: Array.isArray(parsed.damageReports) ? parsed.damageReports : [],
+        nextRequest: Math.max(Number(parsed.nextRequest) || 1, highestRequestNumber + 1)
       };
     } catch (error) {
       console.error('Unable to load CICS equipment data from LocalStorage.', error);
@@ -393,6 +427,10 @@
 
   async function ensureDemoAccounts() {
     const adminChanged = await ensureDemoAccount({
+      email: 'john.fredrick.lim@gmail.com', password: 'johnfredricklim', name: 'Prof John Fredrick Lim',
+      role: 'admin', institutionalId: 'DEMO-ADMIN-1', affiliation: 'CICS', verified: true
+    });
+    const legacyAdminChanged = await ensureDemoAccount({
       email: 'admin@test.com', password: 'admin123', name: 'CICS Administrator',
       role: 'admin', institutionalId: 'DEMO-ADMIN', affiliation: 'CICS', verified: true
     });
@@ -400,7 +438,7 @@
       email: 'borrower@test.com', password: 'borrower123', name: 'CICS Test Borrower',
       role: 'borrower', institutionalId: 'DEMO-BORROWER', affiliation: 'BSIT', verified: true
     });
-    return adminChanged || borrowerChanged;
+    return adminChanged || legacyAdminChanged || borrowerChanged;
   }
 
   function route() {
@@ -419,6 +457,35 @@
       : key.includes('pending') || ['borrowed', 'maintenance', 'active borrowing'].includes(key) ? 'amber'
         : ['rejected', 'cancelled', 'damaged', 'damage reported', 'missing', 'lost', 'overdue', 'unavailable', 'inactive'].includes(key) ? 'red' : 'muted';
     return `<span class="badge ${tone}">${encode(status)}</span>`;
+  }
+
+  function requestInvoiceNumber(request, requests = state?.requests || []) {
+    const year = new Date(request.approvedAt || request.createdAt).getFullYear();
+    const prefix = `CICS-${year}-`;
+    const used = new Set(requests.map((item) => item.invoiceNumber).filter(Boolean));
+    const sequences = [...used]
+      .filter((invoice) => invoice.startsWith(prefix))
+      .map((invoice) => Number(invoice.slice(prefix.length)))
+      .filter(Number.isInteger);
+    let sequence = Math.max(request.number || 0, ...sequences, 0) + 1;
+    while (used.has(`${prefix}${String(sequence).padStart(5, '0')}`)) sequence += 1;
+    return `${prefix}${String(sequence).padStart(5, '0')}`;
+  }
+
+  function requestClaimGuide(request, user) {
+    if (request.status !== 'Approved' || user.role !== 'borrower' || request.borrowerId !== user.id) return '';
+    const itemRows = request.items.map((entry) => {
+      const item = equipmentById(entry.equipmentId);
+      const office = officeById(item?.officeId);
+      const officer = office?.inChargeId ? fullName(office.inChargeId) : 'Unassigned';
+      return `<tr><td>${encode(item?.name || 'Removed equipment')}</td><td>${encode(item?.code || '-')}</td><td>${entry.quantity}</td><td>${encode(office?.name || '-')}</td><td>${encode(officer)}</td></tr>`;
+    }).join('');
+    return `<section class="claim-guide" aria-label="Approved request claim guide">
+      <div class="claim-guide-heading"><div><b>Approved request invoice</b><strong>${encode(request.invoiceNumber)}</strong></div><span>Use this information to fill out the downloaded forms.</span></div>
+      <p>Print or download both forms, fill them in by hand, and present them with your valid school ID to the officer in charge when claiming the equipment.</p>
+      <div class="table-wrap"><table><thead><tr><th>Equipment</th><th>Code</th><th>Qty.</th><th>Office</th><th>Officer in charge</th></tr></thead><tbody>${itemRows}</tbody></table></div>
+      <div class="claim-dates"><span>Claim date: <b>${moneyDate(request.borrowDate)}</b></span><span>Return date: <b>${moneyDate(request.returnDate)}</b></span><span>Approved by: <b>${encode(fullName(request.reviewedBy))}</b></span></div>
+    </section>`;
   }
 
   function requestItemsMarkup(request) {
@@ -911,7 +978,7 @@
     const portal = page === 'admin-login' ? 'admin' : page === 'borrower-login' ? 'borrower' : '';
     document.body.className = 'auth-body';
     return `<main class="auth-shell">
-      <section class="auth-brand"><div class="brand-mark">C</div><p class="eyebrow">ZPPSU · College of Information and Computer Sciences</p><h1>Equipment,<br>checked in.</h1><p>One place to request, release, and return CICS laboratory equipment.</p><div class="auth-foot">CICS Equipment Borrowing Management System</div></section>
+      <section class="auth-brand"><div class="logo-pair"><img src="assets/images/zppsu-logo.png" alt="Zamboanga Peninsula Polytechnic State University logo"><img class="logo-cics" src="assets/images/cics-logo.png" alt="College of Information and Computing Sciences logo"></div><p class="eyebrow">ZPPSU · College of Information and Computer Sciences</p><h1>Equipment,<br>checked in.</h1><p>One place to request, release, and return CICS laboratory equipment.</p><div class="auth-foot">CICS Equipment Borrowing Management System</div></section>
       <section class="auth-panel"><div class="auth-card">
         <div class="institution-logos"><img src="assets/images/cics-logo.png" alt="College of Information and Computer Sciences logo"><img src="assets/images/zppsu-logo.png" alt="Zamboanga Peninsula Polytechnic State University logo"></div>
         ${displayNotice()}
@@ -922,9 +989,9 @@
           <label>Full name<input name="name" autocomplete="name" required maxlength="120"></label>
           <label>Email<input type="email" name="email" autocomplete="email" required maxlength="190"></label>
           <label>Student / employee ID<input name="institutionalId" required maxlength="60"></label>
-          <label>Course / department affiliation<input name="affiliation" placeholder="e.g. BSIT 2A" required maxlength="120"></label>
+          <label>Course / CICS affiliation<input name="affiliation" placeholder="e.g. BSIT 2A or CICS faculty" required maxlength="120"></label>
           ${!firstUser ? '<label>Account type<select name="accountType"><option>Student</option><option>Faculty</option></select></label>' : ''}
-          <label>Password (at least 8 characters)<input type="password" name="password" minlength="8" autocomplete="new-password" required></label>
+          <label>Password (at least 8 characters)<div class="password-field"><input type="password" name="password" minlength="8" autocomplete="new-password" required><button type="button" class="password-toggle" data-action="toggle-password" aria-label="Show password" aria-pressed="false">Show</button></div></label>
           <button class="button primary full">${firstUser ? 'Set up system' : 'Create account'}</button>
         </form><p class="auth-switch">Already registered? <a href="#borrower-login">Borrower sign in</a></p>`
         : loginChoice ? `<div class="portal-options">
@@ -966,10 +1033,10 @@
         </nav>
         <div class="sidebar-bottom"><div class="scope-note"><b>CICS inventory only</b><span>Equipment and requests are limited to the College of Information and Computer Sciences.</span></div>
           <div class="profile-mini"><span class="avatar">${encode(user.name.slice(0, 1).toUpperCase())}</span><span class="profile-copy"><b>${encode(user.name)}</b><small>${encode(roleLabel(user.role))}</small></span></div>
-          <button class="logout-button" data-action="logout">↪ Sign out</button>
+          <div class="profile-actions"><a class="profile-button" href="#profile">Edit profile</a><button class="logout-button" data-action="logout">↪ Sign out</button></div>
         </div>
       </aside>
-      <main class="main"><header class="topbar"><button class="menu-toggle" type="button" aria-label="Toggle navigation">☰</button><div class="topbar-title">CICS Equipment Desk <span>/</span> ${encode(page[0].toUpperCase() + page.slice(1))}</div><div class="topbar-right"><span class="date-label">${new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</span><a class="notification-link" href="#notifications" aria-label="Notifications">♧${unread ? `<i>${unread}</i>` : ''}</a></div></header>
+      <main class="main"><header class="topbar"><button class="menu-toggle" type="button" aria-label="Toggle navigation">☰</button><div class="topbar-title">CICS Equipment Desk <span>/</span> ${encode(page[0].toUpperCase() + page.slice(1))}</div><div class="topbar-right"><span class="date-label">${new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</span><a class="notification-link" href="#notifications" aria-label="Notifications">♧${unread ? `<i>${unread}</i>` : ''}</a><a class="topbar-profile" href="#profile" aria-label="Edit profile">${encode(user.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase())}</a><button class="topbar-logout" data-action="logout" type="button" aria-label="Sign out">Sign out</button></div></header>
         <div class="content">${displayNotice()}${content}<footer class="footer">CICS School Equipment Borrowing Management System <span>·</span> ZPPSU <span>·</span> Local browser storage</footer></div>
       </main>
     </div>`;
@@ -1219,6 +1286,8 @@
         <label>Equipment ID<input name="code" required maxlength="60" value="${encode(editing?.code || '')}"></label>
         <label>Equipment name<input name="name" required maxlength="150" value="${encode(editing?.name || '')}"></label>
         <label>Category<select name="category" required>${categories.map((category) => `<option ${editing?.category === category ? 'selected' : ''}>${encode(category)}</option>`).join('')}</select></label>
+        <label>Owning office<select name="officeId" ${editing ? 'disabled' : ''}>${state.offices.map((office) => `<option value="${encode(office.id)}" ${editing?.officeId === office.id ? 'selected' : ''}>${encode(office.name)}</option>`).join('')}</select></label>
+        <label>Accessibility<select name="accessibility">${['Student', 'Faculty only', 'Administrator approval', 'Not borrowable'].map((value) => `<option ${editing?.accessibility === value ? 'selected' : ''}>${encode(value)}</option>`).join('')}</select></label>
         <label>Total quantity<input type="number" name="quantity" min="${editing ? editing.borrowed + activeReservedQuantity(editing.id) : 0}" required value="${editing?.quantity ?? 1}"></label>
         <label>Condition<select name="condition">${conditions.map((condition) => `<option ${editing?.condition === condition ? 'selected' : ''}>${condition}</option>`).join('')}</select></label>
         <label>Equipment picture (optional)<input type="file" name="imageFile" accept="image/jpeg,image/png,image/webp"><small class="field-help">${editing ? 'Choose a new picture to replace the current one; leave empty to keep it.' : 'Choose a JPG, PNG, or WebP picture, up to 10 MB.'}</small></label>
@@ -1478,6 +1547,76 @@
       <section class="panel"><div class="panel-heading"><div><h2>System accounts</h2><p>${accounts.length} registered user${accounts.length === 1 ? '' : 's'}</p></div></div><div class="account-list">${accounts.map((account) => `<div class="account-row"><span class="avatar">${encode(account.name.slice(0, 1).toUpperCase())}</span><div class="account-detail"><b>${encode(account.name)}</b><small>${encode(account.email)} · ${encode(account.institutionalId)}</small><span>${encode(account.affiliation)} · ${encode(roleLabel(account.role))}${account.role === 'staff' ? ` · ${encode(officeName(staffOfficeId(account)))}` : ''} · ${account.active ? 'Active' : 'Inactive'}${account.role === 'borrower' ? (account.verified ? ' · CICS verified' : ' · Verification needed') : ''}</span></div><div class="row-actions">${account.role === 'borrower' ? `<button class="button small secondary" data-action="view-account-activity" data-id="${encode(account.id)}">View borrowing</button>` : ''}${account.id !== currentUser().id ? `${account.role === 'borrower' && !account.verified && account.active ? `<button class="button small primary" data-action="verify-account" data-id="${encode(account.id)}">Verify CICS</button>` : ''}<button class="button small ${account.active ? 'danger-outline' : 'secondary'}" data-action="toggle-account" data-id="${encode(account.id)}">${account.active ? 'Deactivate' : 'Activate'}</button>` : '<span class="you-label">You</span>'}</div></div>`).join('')}</div></section></div>${borrowingHistory}${agreementRequest ? borrowingAgreement(agreementRequest, currentUser()) : ''}`;
   }
 
+  function officesPage(user) {
+    const handlers = state.users.filter((account) => ['admin', 'staff'].includes(account.role) && account.active);
+    return `${pageHeading('Office-based administration', 'CICS offices', 'Assign administrators or staff to each office and monitor its permanently assigned equipment.')}
+      <div class="two-column">${state.offices.map((office) => {
+        const inCharge = state.users.find((account) => account.id === office.inChargeId);
+        const equipment = state.equipment.filter((item) => item.officeId === office.id);
+        const assignedRequests = state.requests.filter((request) => request.assignedTo && handlers.some((account) => account.id === request.assignedTo && account.officeId === office.id));
+        return `<section class="panel"><div class="panel-heading"><div><h2>${encode(office.name)}</h2><p>${encode(office.description)}</p></div><span class="badge muted">${equipment.length} item record(s)</span></div>
+          ${user.role === 'admin' ? `<form data-action="office-incharge" class="inline-form"><input type="hidden" name="officeId" value="${encode(office.id)}"><select name="staffId"><option value="">Unassigned</option>${handlers.map((account) => `<option value="${encode(account.id)}" ${account.id === office.inChargeId ? 'selected' : ''}>${encode(account.name)} · ${encode(roleLabel(account.role))}</option>`).join('')}</select><button class="button small secondary">Save in-charge</button></form>` : ''}
+          <p class="request-sub">In-charge: <b>${encode(inCharge?.name || 'Not assigned')}</b></p>
+          <div class="tag-list">${equipment.length ? equipment.map((item) => `<span class="category-tag">${encode(item.name)} · ${item.quantity}</span>`).join('') : '<span class="category-tag">No assigned equipment</span>'}</div>
+        </section>`;
+      }).join('')}</div>`;
+  }
+
+  function printersPage(user) {
+    const printers = state.equipment.filter((item) => item.name.toLowerCase().includes('printer') && item.condition === 'Good');
+    const appointments = state.printerAppointments
+      .filter((appointment) => user.role === 'borrower' ? appointment.borrowerId === user.id : true)
+      .sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`));
+    const form = user.role === 'borrower' ? `<section class="panel"><div class="panel-heading"><div><h2>Schedule printer use</h2><p>The system automatically assigns an available printer in the selected office.</p></div></div>
+      <form data-action="printer-book" class="form-grid">
+        <label>Office<select name="officeId" required>${state.offices.map((office) => `<option value="${encode(office.id)}">${encode(office.name)}</option>`).join('')}</select></label>
+        <label>Date<input type="date" name="date" min="${nowDate()}" required></label>
+        <label>Time<input type="time" name="time" required></label>
+        <label>Purpose<textarea name="purpose" rows="2" maxlength="500" required></textarea></label>
+        <div class="span-2 form-actions"><button class="button primary">Schedule automatically</button></div>
+      </form></section>` : '';
+    const rows = appointments.map((appointment) => {
+      const printer = equipmentById(appointment.equipmentId);
+      return `<tr><td><b>${encode(printer?.name || 'Printer')}</b><small class="table-sub">${encode(printer?.code || '')}</small></td><td>${encode(fullName(appointment.borrowerId))}</td><td>${encode(appointment.officeId)}</td><td>${moneyDate(appointment.date)} · ${encode(appointment.time)}</td><td>${badge(appointment.status)}</td><td>${appointment.status === 'Scheduled' && (user.role === 'admin' || appointment.borrowerId === user.id) ? `<button class="button small danger-outline" data-action="printer-cancel" data-id="${encode(appointment.id)}">Cancel</button>` : '—'}</td></tr>`;
+    }).join('');
+    return `${pageHeading('Dedicated service', 'Printer appointments', 'Schedule printing without using the conventional borrowing workflow.')}${form}
+      <section class="panel"><div class="panel-heading"><div><h2>Appointments</h2><p>${printers.length} available printer record(s)</p></div></div>${rows ? `<div class="table-wrap"><table><thead><tr><th>Printer</th><th>Student / faculty</th><th>Office</th><th>Schedule</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty-state">No printer appointments yet.</div>'}</section>`;
+  }
+
+  function damagesPage(user) {
+    const reports = state.damageReports
+      .filter((report) => user.role === 'borrower' ? report.reporterId === user.id : true)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const form = user.role === 'borrower' ? `<section class="panel"><div class="panel-heading"><div><h2>Report damaged equipment</h2><p>Include a description and optional photographic evidence.</p></div></div>
+      <form data-action="damage-report" class="form-grid">
+        <label>Equipment<select name="equipmentId" required><option value="">Select equipment</option>${state.equipment.map((item) => `<option value="${encode(item.id)}">${encode(item.name)} · ${encode(item.code)}</option>`).join('')}</select></label>
+        <label>Photograph<input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
+        <label class="span-2">Damage description<textarea name="description" rows="3" maxlength="1000" required></textarea></label>
+        <div class="span-2 form-actions"><button class="button primary">Submit report</button></div>
+      </form></section>` : '';
+    const rows = reports.map((report) => `<tr><td><b>${encode(equipmentById(report.equipmentId)?.name || 'Equipment')}</b></td><td>${encode(fullName(report.reporterId))}</td><td>${encode(report.description)}</td><td>${badge(report.status)}</td><td>${report.status === 'Open' && isStaff(user) ? `<button class="button small secondary" data-action="damage-resolve" data-id="${encode(report.id)}">Mark resolved</button>` : '—'}</td></tr>`).join('');
+    return `${pageHeading('Equipment care', 'Damage reports', 'Submit and review damage reports with photographic evidence.')}${form}
+      <section class="panel"><div class="panel-heading"><div><h2>Reports</h2><p>${reports.length} record(s)</p></div></div>${rows ? `<div class="table-wrap"><table><thead><tr><th>Equipment</th><th>Reported by</th><th>Description</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty-state">No damage reports yet.</div>'}</section>`;
+  }
+
+  function profilePage(user) {
+    const handledOffices = state.offices.filter((office) => office.inChargeId === user.id);
+    return `${pageHeading('Personal settings', 'Edit profile', 'Update your account details and password.')}
+      <div class="two-column"><section class="panel"><div class="panel-heading"><div><h2>Account information</h2><p>Your profile details are stored in this browser.</p></div></div>
+        <form data-action="profile-update" class="form-stack">
+          <label>Full name<input name="name" maxlength="120" required value="${encode(user.name)}"></label>
+          <label>Email<input type="email" name="email" maxlength="190" required value="${encode(user.email)}"></label>
+          <label>Student / employee ID<input name="institutionalId" maxlength="60" required value="${encode(user.institutionalId)}"></label>
+          <label>Course / department<input name="affiliation" maxlength="120" required value="${encode(user.affiliation)}"></label>
+          ${user.role === 'borrower' ? `<label>Account type<select name="accountType"><option ${user.accountType === 'Student' ? 'selected' : ''}>Student</option><option ${user.accountType === 'Faculty' ? 'selected' : ''}>Faculty</option></select></label>` : ''}
+          <label>New password (leave blank to keep current password)<div class="password-field"><input type="password" name="password" minlength="8" autocomplete="new-password"><button type="button" class="password-toggle" data-action="toggle-password" aria-label="Show password" aria-pressed="false">Show</button></div></label>
+          <button class="button primary">Save profile</button>
+        </form></section>
+        <section class="panel"><div class="panel-heading"><div><h2>Account summary</h2><p>Current role and responsibilities.</p></div></div>
+          <div class="equipment-detail-list"><div><dt>Role</dt><dd>${encode(roleLabel(user.role))}</dd></div><div><dt>Status</dt><dd>${user.active ? 'Active' : 'Inactive'}</dd></div><div><dt>Office assignment</dt><dd>${handledOffices.length ? encode(handledOffices.map((office) => office.name).join(', ')) : 'No office assigned'}</dd></div><div><dt>CICS verification</dt><dd>${user.role === 'borrower' ? (user.verified ? 'Verified' : 'Pending') : 'Verified'}</dd></div></div>
+        </section></div>`;
+  }
+
   function notificationsPage(user) {
     const messages = state.notifications.filter((item) => item.userId === user.id);
     const selectedNotification = messages.find((item) => item.id === selectedNotificationId);
@@ -1521,7 +1660,8 @@
     }
     const permitted = {
       dashboard: true, equipment: true, requests: true, transactions: isStaff(user),
-      reports: isStaff(user), accounts: user.role === 'admin', notifications: true
+      reports: isStaff(user), accounts: user.role === 'admin', notifications: true,
+      offices: isStaff(user), printers: true, damages: true, profile: true
     };
     if (!permitted[page]) {
       flash('You do not have permission to access that page.', 'error');
@@ -1535,7 +1675,11 @@
       transactions: () => transactionsPage(user),
       reports: () => reportsPage(user),
       accounts: accountsPage,
-      notifications: () => notificationsPage(user)
+      notifications: () => notificationsPage(user),
+      offices: () => officesPage(user),
+      printers: () => printersPage(user),
+      damages: () => damagesPage(user),
+      profile: () => profilePage(user)
     };
     app.innerHTML = shell(page, (pages[page] || pages.dashboard)(), user)
       + (signOutConfirmOpen ? signOutConfirmation() : '');
@@ -1672,7 +1816,7 @@
           : existing?.imageCredit || (image === seededImage?.path ? seededImage?.credit : '') || '';
         const updated = {
           id: id || uid('eq'), code, name, category, description: String(data.get('description') || '').trim(),
-          quantity, available: condition === 'Good' ? quantity - borrowed : 0, borrowed, condition, image, imageSource, imageCredit,
+          quantity, available: condition === 'Good' ? quantity - borrowed : 0, borrowed, condition, officeId, accessibility, image, imageSource, imageCredit,
           icon: existing?.icon || '▤'
         };
         if (existing) state.equipment[state.equipment.indexOf(existing)] = updated;
@@ -1701,6 +1845,8 @@
           || borrowDate < nowDate() || returnDate <= borrowDate) {
           throw new Error('Provide a purpose and valid pickup and return dates.');
         }
+        const borrowingDays = Math.round((new Date(`${returnDate}T00:00:00Z`) - new Date(`${borrowDate}T00:00:00Z`)) / 86400000);
+        if (borrowingDays > 7) throw new Error('Standard borrowing requests cannot exceed 7 days. Request an extension after approval.');
         const items = equipmentIds.map((equipmentId, index) => ({ equipmentId, quantity: quantities[index] }));
         if (!items.length || items.some((item) => !item.equipmentId || !Number.isInteger(item.quantity) || item.quantity < 1) || new Set(equipmentIds).size !== equipmentIds.length) {
           throw new Error('Select unique equipment items and a quantity of at least one.');
@@ -1708,6 +1854,8 @@
         for (const entry of items) {
           const item = equipmentById(entry.equipmentId);
           if (!item || item.condition !== 'Good' || item.available < entry.quantity) throw new Error(`Requested quantity is unavailable for ${item?.name || 'an item'}.`);
+          if (item.accessibility === 'Not borrowable') throw new Error(`${item.name} is not borrowable.`);
+          if (item.accessibility === 'Faculty only' && user.accountType !== 'Faculty') throw new Error(`${item.name} is restricted to faculty borrowers.`);
         }
         const officeIds = [...new Set(items.map((entry) => equipmentOfficeId(equipmentById(entry.equipmentId))))];
         if (officeIds.length !== 1) throw new Error('Submit separate requests for equipment managed by different offices.');
@@ -2021,6 +2169,140 @@
     link.download = `cics-borrowing-report-${nowDate()}.csv`;
     link.click();
     URL.revokeObjectURL(url);
+  }
+
+  function pdfEscape(value) {
+    return String(value ?? '')
+      .replace(/[‘’]/g, "'")
+      .replace(/[“”]/g, '"')
+      .replace(/[–—]/g, '-')
+      .replace(/[^\x20-\x7E]/g, '?')
+      .replace(/\\/g, '\\\\')
+      .replace(/\(/g, '\\(')
+      .replace(/\)/g, '\\)');
+  }
+
+  function pdfTextCommand(text, x, y, size = 10, bold = false) {
+    return `BT /${bold ? 'F2' : 'F1'} ${size} Tf 1 0 0 1 ${x} ${y} Tm (${pdfEscape(text)}) Tj ET`;
+  }
+
+  function createPdf(lines) {
+    const commands = ['0.2 0.2 0.2 rg'];
+    lines.forEach((line) => {
+      if (line.rule) commands.push(`${line.x1} ${line.y1} m ${line.x2} ${line.y2} l S`);
+      else commands.push(pdfTextCommand(line.text || '', line.x || 50, line.y || 790, line.size || 10, line.bold));
+    });
+    const stream = commands.join('\n');
+    const objects = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 6 0 R >> >> /Contents 5 0 R >>',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>'
+    ];
+    let pdf = '%PDF-1.4\n';
+    const offsets = [0];
+    objects.forEach((object, index) => {
+      offsets.push(pdf.length);
+      pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    });
+    const xrefOffset = pdf.length;
+    pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+    offsets.slice(1).forEach((offset) => {
+      pdf += `${String(offset).padStart(10, '0')} 00000 n \n`;
+    });
+    pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+    return pdf;
+  }
+
+  function pdfRule(x1, y1, x2, y2) {
+    return { rule: true, x1, y1, x2, y2 };
+  }
+
+  function requestDocumentLines(documentType) {
+    const receipt = documentType === 'receipt';
+    const lines = [
+      { text: 'ZAMBOANGA PENINSULA POLYTECHNIC STATE UNIVERSITY', x: 72, y: 795, size: 13, bold: true },
+      { text: 'R.T. Lim Boulevard, Baliwasan, Zamboanga City, 7000, Philippines', x: 128, y: 779, size: 8 },
+      { text: 'College of Information and Computer Sciences', x: 150, y: 764, size: 11, bold: true },
+      pdfRule(50, 744, 545, 744),
+      { text: receipt ? 'EQUIPMENT BORROW REQUEST RECEIPT' : 'EQUIPMENT BORROWER LIABILITY AGREEMENT', x: 132, y: 715, size: 15, bold: true },
+      { text: receipt ? 'Proof of Borrow Request - Present this slip when claiming the equipment' : 'Request Invoice No.: ______________________', x: receipt ? 115 : 300, y: 698, size: 9 },
+      { text: receipt ? 'Request Invoice No.: ______________________' : '', x: 50, y: 670, size: 10 }
+    ];
+    if (receipt) {
+      lines.push(
+        { text: 'BORROWER', x: 50, y: 640, size: 11, bold: true },
+        pdfRule(50, 612, 545, 612),
+        { text: 'Full Name of Borrower', x: 245, y: 598, size: 9 },
+        { text: 'EQUIPMENT REQUESTED', x: 50, y: 570, size: 11, bold: true },
+        pdfRule(50, 542, 545, 542), pdfRule(50, 492, 545, 492),
+        pdfRule(50, 442, 545, 442), pdfRule(50, 392, 545, 392),
+        pdfRule(50, 542, 50, 392), pdfRule(545, 542, 545, 392),
+        { text: 'Equipment', x: 65, y: 525, size: 9, bold: true },
+        { text: 'Code', x: 245, y: 525, size: 9, bold: true },
+        { text: 'Qty.', x: 315, y: 525, size: 9, bold: true },
+        { text: 'Office', x: 370, y: 525, size: 9, bold: true },
+        { text: 'Officer in Charge', x: 440, y: 525, size: 9, bold: true },
+        { text: 'SCHEDULE', x: 50, y: 360, size: 11, bold: true },
+        pdfRule(50, 329, 265, 329), pdfRule(330, 329, 545, 329),
+        { text: 'Date of Claim', x: 116, y: 314, size: 9 },
+        { text: 'Date of Return', x: 395, y: 314, size: 9 },
+        { text: 'APPROVAL', x: 50, y: 286, size: 11, bold: true },
+        pdfRule(50, 255, 265, 255), pdfRule(330, 255, 545, 255),
+        { text: 'Borrower Signature', x: 105, y: 240, size: 9 },
+        { text: 'Officer in Charge', x: 380, y: 240, size: 9 },
+        { text: 'NOTES', x: 50, y: 210, size: 11, bold: true },
+        { text: '1. Write the Request Invoice No. on both forms.', x: 50, y: 192, size: 8 },
+        { text: '2. Present this receipt and a valid school ID when claiming the equipment.', x: 50, y: 178, size: 8 },
+        { text: '3. Sign the Liability Agreement before the equipment is released.', x: 50, y: 164, size: 8 },
+        { text: '4. Return the equipment on or before the stated date.', x: 50, y: 150, size: 8 }
+      );
+    } else {
+      lines.push(
+        { text: 'EQUIPMENT BORROWED', x: 50, y: 640, size: 11, bold: true },
+        pdfRule(50, 612, 545, 612), pdfRule(50, 562, 545, 562),
+        pdfRule(50, 612, 50, 562), pdfRule(545, 612, 545, 562),
+        { text: 'Equipment', x: 65, y: 595, size: 9, bold: true },
+        { text: 'Code', x: 245, y: 595, size: 9, bold: true },
+        { text: 'Qty.', x: 315, y: 595, size: 9, bold: true },
+        { text: 'Office', x: 370, y: 595, size: 9, bold: true },
+        { text: 'Officer', x: 450, y: 595, size: 9, bold: true },
+        { text: 'TERMS AND CONDITIONS', x: 50, y: 535, size: 11, bold: true },
+        { text: 'By signing below, the Borrower agrees to the following:', x: 50, y: 518, size: 9 },
+        { text: '1. Use the equipment only for official or academic purposes.', x: 50, y: 498, size: 8 },
+        { text: '2. Take full responsibility from claim until accepted on return.', x: 50, y: 484, size: 8 },
+        { text: '3. Repair or replace lost, damaged, or misused equipment.', x: 50, y: 470, size: 8 },
+        { text: '4. Report loss, damage, or defects within 24 hours.', x: 50, y: 456, size: 8 },
+        { text: '5. Do not lend or transfer equipment without permission.', x: 50, y: 442, size: 8 },
+        { text: '6. Return all equipment and accessories by the stated date.', x: 50, y: 428, size: 8 },
+        { text: '7. Do not alter or modify equipment without approval.', x: 50, y: 414, size: 8 },
+        { text: '8. Hold the University and College free from claims arising from use.', x: 50, y: 400, size: 8 },
+        { text: 'BORROWER', x: 50, y: 365, size: 11, bold: true },
+        pdfRule(50, 337, 545, 337), pdfRule(50, 305, 545, 305),
+        { text: 'Full Name of Borrower', x: 245, y: 322, size: 9 },
+        { text: 'Signature', x: 275, y: 290, size: 9 },
+        pdfRule(50, 270, 265, 270), pdfRule(330, 270, 545, 270),
+        { text: 'Date of Claim', x: 116, y: 255, size: 9 },
+        { text: 'Date of Return', x: 395, y: 255, size: 9 }
+      );
+    }
+    return lines;
+  }
+
+  function downloadRequestDocument(requestId, documentType) {
+    const request = state.requests.find((item) => item.id === requestId);
+    if (!request || request.status !== 'Approved') throw new Error('Documents are available only for approved requests.');
+    const isReceipt = documentType === 'receipt';
+    const pdf = createPdf(requestDocumentLines(documentType));
+    const blob = new Blob([pdf], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `CICS_${isReceipt ? 'Borrow_Request_Receipt' : 'Borrower_Liability_Agreement'}_${request.invoiceNumber}.pdf`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   app.addEventListener('submit', (event) => {
